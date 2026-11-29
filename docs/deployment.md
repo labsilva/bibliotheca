@@ -392,7 +392,7 @@ bootstrap codes or certificate passwords in frontend environment variables.
 
 CI runs on pull requests and pushes to master. Build and tests are blocking,
 as are high and critical advisories in npm and NuGet. Semgrep reports matches
-in the CI job without failing it for findings. The separate CodeQL workflow runs only when the repository is public.
+in the CI job without failing it for findings. The public repository uses GitHub CodeQL default setup.
 
 Publishing a GitHub Release starts a separate workflow. After CI validates the
 release commit, it publishes the app, API, web and Playwright images for

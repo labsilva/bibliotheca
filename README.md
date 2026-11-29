@@ -19,8 +19,12 @@ these changes is published. The published `1.0.0` image predates it.
    ```sh
    mkdir bibliotheca && cd bibliotheca
    image=ghcr.io/labsilva/bibliotheca/bibliotheca-app:SETUP_RELEASE_TAG
-   docker run --rm -it --mount "type=bind,source=$PWD,target=/deployment" "$image" setup "$image"
+   docker run --rm -it --user "$(id -u):$(id -g)" \
+     --mount "type=bind,source=$PWD,target=/deployment" "$image" setup "$image"
    ```
+
+   Run these commands as a non-root Linux user. Compose starts separate
+   non-root services from the same image.
 
    For a Cloudflare Tunnel running in Docker, choose `proxy` and `shared`. Use a
    dedicated external network shared with cloudflared and set the tunnel origin
@@ -40,7 +44,7 @@ these changes is published. The published `1.0.0` image predates it.
    ```
 
 3. **Open the public HTTPS URL.** For a new database, open `appsettings.json`
-   with a privileged editor such as `sudoedit`, and use
+   as the setup user, and use
    `Authentication.BootstrapCode` in the registration page's invite field.
    Then remove the bootstrap code, [assign account roles](docs/deployment.md#account-roles),
    and restart `bibliotheca` so the settings take effect.
@@ -53,7 +57,7 @@ the WAL are checkpointed before copying the database file. Run setup in an empty
 directory, then install the snapshot **before** starting Compose.
 
 ```sh
-sudo install -o 1654 -g 1654 -m 600 /path/to/backup.db data/Bibliotheca.db
+install -m 600 /path/to/backup.db data/Bibliotheca.db
 ```
 
 The restored database keeps existing accounts and passwords. Remove the generated

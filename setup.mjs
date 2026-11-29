@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { chmod, chown, link, lstat, mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from 'node:fs/promises'
+import { chmod, link, lstat, mkdir, mkdtemp, readFile, readdir, rm, rmdir, writeFile } from 'node:fs/promises'
 import { isIPv4 } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,7 +16,6 @@ const deployment = imageSetup ? '/deployment' : fileURLToPath(root)
 const target = name => join(deployment, name)
 const composeName = imageSetup ? 'docker-compose.app.yml' : 'docker-compose.app.local.yml'
 const imagePattern = /^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/
-const appId = 1654
 const purposes = { signing: 'digitalSignature', encryption: 'keyEncipherment' }
 const files = [composeName, 'seccomp.json', '.env', 'appsettings.json', ...Object.keys(purposes).flatMap(purpose =>
   ['cert/' + purpose + '.pfx', 'secrets/oidc-' + purpose + '-password'])]
@@ -54,11 +53,14 @@ async function composeConfiguration(mode, network) {
   if (imageSetup) compose = compose.replace(/    build:\n(?:      [^\n]+\n)+/, '')
   const ports = /    ports:\n      - [^\n]+\n/
   if (network) {
-    compose = compose.replace(ports, '    networks: [proxy]\n')
-    compose += '\nnetworks:\n  proxy:\n    external: true\n    name: ' + JSON.stringify(network) + '\n'
+    compose = compose.replace(ports, '')
+    compose = compose.replace('networks: [default, browser-control]', 'networks: [default, browser-control, proxy]')
+    compose = compose.replace('\nnetworks:\n', '\nnetworks:\n  proxy:\n    external: true\n    name: ' + JSON.stringify(network) + '\n')
   } else if (mode === 'direct') {
     compose = compose.replace(ports,
       '$&      - "${APP_BIND_ADDRESS:-127.0.0.1}:${APP_HTTPS_PORT:-8901}:8901"\n')
+    compose = compose.replace('    tmpfs:\n      - /tmp:rw,nosuid,nodev,size=128m\n    depends_on:\n      bibliotheca:',
+      '    volumes:\n      - ${TLS_DIRECTORY:-./cert/tls}:/app/cert/tls:ro\n    tmpfs:\n      - /tmp:rw,nosuid,nodev,size=128m\n    depends_on:\n      bibliotheca:')
   }
   return compose.replace('seccomp=./docker/playwright/seccomp.json', 'seccomp=./seccomp.json')
 }
@@ -66,7 +68,8 @@ async function composeConfiguration(mode, network) {
 async function setup() {
   if (imageSetup && !imagePattern.test(imageReference || ''))
     throw new Error('Pass the image reference after setup. Use the same image for setup and deployment.')
-  if (imageSetup && process.getuid() !== 0) throw new Error('Run setup as root in the container.')
+  if (!process.getuid?.() || !process.getgid?.())
+    throw new Error('Run setup as a non-root user and group on Linux.')
   const lock = target('.bibliotheca-setup.lock')
   try {
     await mkdir(lock, { mode: 0o700 })
@@ -139,6 +142,7 @@ async function generate() {
     settings.Authentication = { ...settings.Authentication, BootstrapCode: randomBytes(32).toString('hex') }
     const values = {
       PUBLIC_URL: new URL(origin).origin, TLS_MODE: mode, TRUSTED_PROXIES: proxies.replace(/\s/g, ''),
+      APP_UID: process.getuid(), APP_GID: process.getgid(),
       APP_BIND_ADDRESS: address, APP_HTTP_PORT: httpPort, APP_HTTPS_PORT: httpsPort, APP_IMAGE: image,
     }
     const env = (await template('env.example')).replace(/^([A-Z_]+)=.*$/gm,
@@ -164,7 +168,6 @@ async function generate() {
         directories.push(name)
       }
       await chmod(target(name), mode === 'direct' && name.startsWith('cert') ? 0o750 : 0o700)
-      if (imageSetup && name !== 'secrets') await chown(target(name), appId, appId)
     }
     for (const [from, to, privateFile] of [
       ['settings', 'appsettings.json', true],
@@ -178,7 +181,6 @@ async function generate() {
     ]) {
       const source = join(stage, from)
       await chmod(source, privateFile ? 0o600 : 0o644)
-      if (privateFile && imageSetup) await chown(source, appId, appId)
       if (interrupted) throw new Error('Setup cancelled before completion.')
       await link(source, target(to))
       published.push(to)
@@ -195,9 +197,9 @@ async function generate() {
   if (mode === 'direct') console.log('Install the HTTPS PEM files in cert/tls with the permissions in docs/deployment.md.')
   else if (network) console.log('Forward HTTPS traffic from the proxy on ' + network + ' to http://bibliotheca:8900.')
   else console.log('Configure the proxy to forward to the published HTTP port with the public Host and HTTPS forwarding headers.')
-  if (!imageSetup) console.log('Apply the host ownership and permission instructions in docs/deployment.md.')
+  if (!imageSetup) console.log('Build the local image with docker compose -f ' + composeName + ' build bibliotheca.')
   console.log('Start with docker compose -f ' + composeName + ' up -d' + (imageSetup ? ' --no-build.' : '.'))
-  console.log('Read Authentication.BootstrapCode in appsettings.json with a privileged editor. Remove it after first registration.')
+  console.log('Read Authentication.BootstrapCode in appsettings.json as the setup user. Remove it after first registration.')
   console.log('Assign the administrator ID as described in docs/deployment.md.')
 }
 

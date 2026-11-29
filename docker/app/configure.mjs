@@ -66,13 +66,21 @@ server {
   location = /js/register-invitation.js { ${upstream} }
   location ~ ^/(api|account|connect|\\.well-known|img|openapi|scalar)(/|$) { ${upstream} }
   location /assets/ { expires 1y; try_files $uri =404; }
-  location ~ ^/(config\\.js|index\\.html|sw\\.js|registerSW\\.js|manifest\\.webmanifest|remove-legacy-caches\\.js)$ {
+  location ~ ^/(index\\.html|sw\\.js|registerSW\\.js|manifest\\.webmanifest|remove-legacy-caches\\.js)$ {
     add_header Cache-Control "no-store";
     add_header Strict-Transport-Security "max-age=31536000" always;
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy no-referrer always;
     add_header X-Frame-Options DENY always;
     try_files $uri =404;
+  }
+  location = /config.js {
+    alias /tmp/bibliotheca-web/config.js;
+    add_header Cache-Control "no-store";
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header X-Frame-Options DENY always;
   }
   location / { try_files $uri $uri/ /index.html; }
 }
@@ -93,8 +101,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     readFileSync(process.env.TLS_CERTIFICATE)
     readFileSync(process.env.TLS_CERTIFICATE_KEY)
   }
-  mkdirSync('/app/data', { recursive: true })
-  mkdirSync('/app/temp', { recursive: true })
-  writeFileSync('/etc/nginx/conf.d/bibliotheca.conf', result.nginx)
-  writeRuntimeConfig('/usr/share/nginx/html/config.js', result.runtime)
+  mkdirSync('/tmp/bibliotheca-web', { recursive: true, mode: 0o700 })
+  writeFileSync('/tmp/bibliotheca-web/sites.conf', result.nginx)
+  writeRuntimeConfig('/tmp/bibliotheca-web/config.js', result.runtime)
 }

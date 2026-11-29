@@ -459,3 +459,8 @@ FodyWeavers.xsd
 **/*.p12
 **/*.p7b
 **/appsettings.*.local.json
+
+/docker-compose.app.local.yml
+/seccomp.json
+/.bibliotheca-setup-*
+/.bibliotheca-setup.lock/

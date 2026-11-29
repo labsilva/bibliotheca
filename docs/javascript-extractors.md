@@ -11,6 +11,15 @@ extractor directory. The directory name matches the manifest ID. The
 manifest and entry script live at the package root. A package may also
 include a README for provider-specific setup and validation.
 
+The API build and both Docker images include the repository packages. The API
+enables the bundled packages with curated origin approvals. No volume mount is
+needed. Set `Extractors__Providers__<id>__Enabled=false` to disable a bundled
+package. External edition search still uses its existing provider settings and
+credentials.
+
+Set `Extractors__Directory` to use a custom directory. In that mode, configure
+the packages and approved origins explicitly using the examples below.
+
 The backend inventories installed manifests at startup and loads only
 enabled packages. A missing or invalid enabled package fails startup
 with a configuration error. Capabilities and deployment priorities
@@ -21,13 +30,13 @@ with an authenticated API use a backend-approved connector.
 
 The registry assembles the ISBN, edition-search and author providers.
 Install or modify a package in the extractor directory, approve its origins
-in deployment settings and restart the API. Set
-`Extractors__UseBuiltInProviders=false` to run only enabled packages.
-The default keeps the existing providers for capabilities that have no
-enabled package. During migration, `Extractors__FallbackToBuiltIn=true`
-can retry the same provider on a timeout or HTTP request failure when a
-built-in equivalent is available. ISBN mismatches and invalid results
-remain rejected.
+in deployment settings and restart the API. ISBN metadata and cover lookups
+use only enabled JavaScript packages. Enable at least one package for each
+operation you want available. When one package fails, Bibliotheca can try
+the next enabled package for that capability.
+
+Edition search, edition resolution and author lookups also use the enabled
+packages. API-backed packages call the existing restricted .NET connectors.
 
 For authoring and validation, use the [extractor authoring skill](../.agents/skills/bibliotheca-create-extractor/SKILL.md).
 
@@ -87,7 +96,7 @@ enabled separately.
 
 Replace `extractors/wook/extract.js` and restart the API to update the pilot.
 Restore the previous script and restart to roll back, or remove the Wook
-enable setting and recreate the service to return to the built-in fetchers.
+enable setting and recreate the service to stop using that package for ISBN lookups.
 
 ## Enable the Goodreads pilot
 
@@ -145,7 +154,7 @@ Its `host.hardcover()` calls select from fixed backend operations. The backend
 owns the GraphQL queries, endpoint, credentials, rate limit and edition
 records. The script receives candidate references and can only select
 records returned for that search. This pilot uses HTTP and does not start
-Playwright. Removing the extractor setting restores the built-in ordering.
+Playwright. Disable the package to remove Hardcover from edition search.
 
 ## Enable the Open Library and Google Books packages
 
@@ -191,7 +200,7 @@ Keep a copy of the currently installed script. Replace only
 single-container topology, restart `app`. Compare the container image
 ID before and after the restart and verify an ISBN lookup and cover import.
 Restore the previous script and restart to roll back. To return to the
-original Bertrand fetchers, remove the provider's enable setting and recreate
+previous configuration, remove the provider's enable setting and recreate
 the service with the updated Compose configuration.
 
 ## Version 1 contract

@@ -101,7 +101,7 @@ public class JavaScriptExtractorTests
     }
 
     [ExtractorBrowserFact]
-    public async Task BertrandPilotMatchesExistingCatalogueOnSharedFixtures()
+    public async Task BertrandReadsConfirmedEditionMetadataAndCover()
     {
         const string search = Origin + "/pesquisa/" + Isbn;
         const string wrongProduct = Origin + "/livro/wrong/2";
@@ -130,11 +130,6 @@ public class JavaScriptExtractorTests
                 </script>
                 """
         };
-        var legacyReader = new BertrandFixtureReader(pages, coverBytes);
-        var legacyLookup = new BertrandCatalogueLookup(legacyReader, NullLogger<BertrandCatalogueLookup>.Instance);
-        var expectedBook = await new BertrandBookFetcher(legacyLookup).FetchBookAsync(Isbn, default);
-        var expectedCover = await new BertrandCoverFetcher(legacyLookup, legacyReader).FetchCoverAsync(Isbn, default);
-
         var directory = Path.Combine(AppContext.BaseDirectory, "extractor-fixture");
         var script = await File.ReadAllTextAsync(Path.Combine(directory, "extract.js"));
         var definition = new ExtractorDefinition(new("bertrand", 1, "extract.js", ["metadata", "cover"],
@@ -165,23 +160,22 @@ public class JavaScriptExtractorTests
         var fetcher = new JavaScriptExtractorFetcher(definition, runtime);
 
         var book = await fetcher.FetchBookAsync(Isbn, default);
-        Assert.True(expectedBook.Success);
         Assert.True(book.Success);
-        Assert.Equal(expectedBook.Isbn, book.Isbn);
-        Assert.Equal(expectedBook.Title, book.Title);
-        Assert.Equal(expectedBook.Url, book.Url);
-        Assert.Equal(expectedBook.Authors, book.Authors);
-        Assert.Equal(expectedBook.HasStructuredAuthors, book.HasStructuredAuthors);
-        Assert.Equal(expectedBook.PublishedBy, book.PublishedBy);
-        Assert.Equal(expectedBook.PublishedOn, book.PublishedOn);
-        Assert.Equal(expectedBook.Metadata.OrderBy(pair => pair.Key), book.Metadata.OrderBy(pair => pair.Key));
+        Assert.Equal(Isbn, book.Isbn);
+        Assert.Equal("Example", book.Title);
+        Assert.Equal(Product, book.Url);
+        Assert.Equal(new[] { "Jane Doe", "John Doe" }, book.Authors);
+        Assert.True(book.HasStructuredAuthors);
+        Assert.Equal("Publisher", book.PublishedBy);
+        Assert.Equal(new DateTime(2024, 5, 3), book.PublishedOn);
+        Assert.Equal("Synopsis", book.Metadata[FetchedBook.FetchedBookMetadataSynopsis]);
+        Assert.Equal("pt", book.Metadata[FetchedBook.FetchedBookMetadataLanguage]);
 
         var cover = await fetcher.FetchCoverAsync(Isbn, default);
-        Assert.True(expectedCover.Success);
         Assert.True(cover.Success);
-        Assert.Equal(expectedCover.Url, cover.Url);
-        Assert.Equal(expectedCover.MimeType, cover.MimeType);
-        Assert.Equal(expectedCover.Image, cover.Image);
+        Assert.Equal(Origin + "/cover.png", cover.Url);
+        Assert.Equal("image/png", cover.MimeType);
+        Assert.Equal(coverBytes, cover.Image);
         Assert.Equal([search, wrongProduct, Product, search, wrongProduct, Product, coverUrl], requests);
 
         requests.Clear();
@@ -397,7 +391,7 @@ public class JavaScriptExtractorTests
     }
 
     [ExtractorBrowserFact]
-    public async Task GoodreadsPilotMatchesExistingParserAfterOpeningEditionDetails()
+    public async Task GoodreadsReadsMetadataAfterOpeningEditionDetails()
     {
         const string origin = "https://www.goodreads.com";
         const string search = origin + "/search?query=" + Isbn;
@@ -430,10 +424,7 @@ public class JavaScriptExtractorTests
             </div>
             <div class="BookPageMetadataSection__description">Synopsis</div>
             """;
-        var expectedHtml = description + details + structured;
         var options = Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions());
-        var existing = new GoodReadsBookFetcher(Microsoft.Extensions.Options.Options.Create(new FetcherOptions()),
-            options, NullLogger<GoodReadsBookFetcher>.Instance).ParseResponse(product, ref expectedHtml);
         var script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "provider-fixtures", "goodreads", "extract.js"));
         var definition = new ExtractorDefinition(new("goodreads", 1, "extract.js", ["metadata", "cover"], [origin], [origin, "https://i.gr-assets.com"]), script, 10);
         var correctEdition = true;
@@ -463,14 +454,14 @@ public class JavaScriptExtractorTests
         var fetcher = new JavaScriptExtractorFetcher(definition, runtime);
         var actual = await fetcher.FetchBookAsync(Isbn, default);
         Assert.True(actual.Success);
-        Assert.Equal(existing.Url, actual.Url);
-        Assert.Equal(existing.Isbn, actual.Isbn);
-        Assert.Equal(existing.Title, actual.Title);
-        Assert.Equal(existing.Authors, actual.Authors);
-        Assert.Equal(existing.PublishedBy, actual.PublishedBy);
-        Assert.Equal(existing.PublishedOn, actual.PublishedOn);
-        Assert.Equal(existing.Metadata[FetchedBook.FetchedBookMetadataSynopsis], actual.Metadata[FetchedBook.FetchedBookMetadataSynopsis]);
-        Assert.Equal(existing.Metadata[FetchedBook.FetchedBookMetadataLanguage], actual.Metadata[FetchedBook.FetchedBookMetadataLanguage]);
+        Assert.Equal(product, actual.Url);
+        Assert.Equal(Isbn, actual.Isbn);
+        Assert.Equal("Example", actual.Title);
+        Assert.Equal(new[] { "Jane Doe" }, actual.Authors);
+        Assert.Equal("Publisher", actual.PublishedBy);
+        Assert.Equal(new DateTime(1988, 1, 1), actual.PublishedOn);
+        Assert.Equal("Synopsis", actual.Metadata[FetchedBook.FetchedBookMetadataSynopsis]);
+        Assert.Equal("English", actual.Metadata[FetchedBook.FetchedBookMetadataLanguage]);
         Assert.Equal([search, product], requests.Where(url => url != coverUrl).ToArray());
         var cover = await fetcher.FetchCoverAsync(Isbn, default);
         Assert.True(cover.Success);
@@ -482,7 +473,7 @@ public class JavaScriptExtractorTests
     }
 
     [ExtractorBrowserFact]
-    public async Task ExplicitFallbackHandlesHttpFailureButKeepsAValidNoMatch()
+    public async Task HttpFailurePropagatesAndNotFoundRemainsANoMatch()
     {
         var status = HttpStatusCode.ServiceUnavailable;
         var runtime = new ExtractorRuntime(Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions()),
@@ -493,10 +484,8 @@ public class JavaScriptExtractorTests
                 return null;
             }
             """, 6);
-        var fallback = new ResultFetcher("""{"isbn":"9782047330081","title":"Legacy"}""");
-        var fetcher = new JavaScriptExtractorFetcher(new JavaScriptExtractor(definition, runtime), 6, fallback);
-
-        Assert.Equal("Legacy", (await fetcher.FetchBookAsync(Isbn, default)).Title);
+        var fetcher = new JavaScriptExtractorFetcher(definition, runtime);
+        await Assert.ThrowsAsync<HttpRequestException>(() => fetcher.FetchBookAsync(Isbn, default));
         status = HttpStatusCode.NotFound;
         Assert.False((await fetcher.FetchBookAsync(Isbn, default)).Success);
     }
@@ -571,7 +560,7 @@ public class JavaScriptExtractorTests
                 canonical => Html(html),
                 _ => throw new InvalidOperationException("Unexpected Wook edition request.")
             }));
-        var provider = new JavaScriptEditionProvider(definition, runtime, null, false);
+        var provider = new JavaScriptEditionProvider(definition, runtime);
 
         var found = Assert.Single(await provider.SearchAsync("Fixture", "Jane Doe", 1, null, default));
         Assert.Equal(externalId, found.ExternalId);
@@ -867,22 +856,6 @@ public class JavaScriptExtractorTests
         }
     }
 
-    private sealed class BertrandFixtureReader(IReadOnlyDictionary<string, string> pages, byte[] coverBytes)
-        : IBertrandReader
-    {
-        public Task<BertrandPage> ReadAsync(Uri url, CancellationToken token) =>
-            Task.FromResult(new BertrandPage(url.AbsoluteUri, 200, pages[url.AbsoluteUri]));
-
-        public Task<FetchedCover> ReadCoverAsync(Uri product, string isbn, CancellationToken token)
-        {
-            var image = BertrandCatalogue.Parse(pages[product.AbsoluteUri], product, isbn)?.Image;
-            return Task.FromResult(image is null ? new FetchedCover { Success = false } : new FetchedCover
-            {
-                Success = true, Url = image.AbsoluteUri, MimeType = "image/png", Image = coverBytes
-            });
-        }
-    }
-
     private sealed class FixtureHandler(Func<HttpRequestMessage, HttpResponseMessage> response) : HttpMessageHandler
     {
         public FixtureHandler(Func<string, HttpResponseMessage> response)
@@ -903,7 +876,7 @@ public class JavaScriptExtractorTests
         public HttpClient CreateClient(string name) => new(new FixtureHandler(response));
     }
 
-    private sealed class ExtractorBrowserFactAttribute : FactAttribute
+    internal sealed class ExtractorBrowserFactAttribute : FactAttribute
     {
         public ExtractorBrowserFactAttribute()
         {

@@ -104,10 +104,8 @@ container, and the API discovers its private WebSocket endpoint. Build this
 service with `docker compose build playwright` and deploy the updated API image
 together with the Compose configuration. See [browser deployment and checks](docs/wook-provider.md#production-linux-arm64-in-docker-without-a-desktop).
 
-Fetcher diagnostics are disabled by default. To enable them, set
-`Fetchers:SaveTempFiles` to `true` and use a dedicated
-`Fetchers:TempFilesSaveLocation` outside the web root. The API cleans the
-diagnostic HTML and image files after seven days.
+For diagnostics on JavaScript metadata and cover lookups, use the
+[extractor check command and runtime logs](docs/javascript-extractors.md#diagnose-an-extraction).
 
 ISBN imports return `202 Accepted` and a `Location` pointing to their status.
 The authenticated initiating account can use that URL to see the processed
@@ -137,13 +135,11 @@ import even during a provider outage.
 `GET /api/external-editions/providers` lists registered providers with their ID, name,
 state (`active`, `disabled`, or `requiresConfiguration`), and `available` flag.
 Availability indicates configuration readiness. Search failures are reported per request.
-ISBN imports try Wook first for covers, then Goodreads, Amazon and ISBNdb. Wook
-search results are checked against the product page's ISBN before downloading a
-cover; up to five candidates are inspected. The product and image are opened in
-the same Playwright browser context. Image URLs must initially use HTTPS
-on a Wook domain. Wook can block automated browsers, change its pages or omit a
-cover; in these cases the remaining providers are tried. Other providers do not
-necessarily verify that the returned cover is for the exact edition.
+ISBN metadata and covers come from enabled JavaScript extractor packages.
+Enable at least one package for each capability. Bibliotheca tries packages
+in priority order and can continue to the next package if a lookup fails.
+See [JavaScript extractors](docs/javascript-extractors.md#use-the-package-registry)
+for deployment settings and provider-specific checks.
 
 Providers are registered as `IExternalEditionProvider` implementations. Open
 Library is registered and starts disabled. To enable it and identify your

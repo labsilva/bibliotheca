@@ -6,34 +6,34 @@ namespace Bibliotheca.Backend.Extractors;
 
 internal static class ApiExtractorProviders
 {
-    public static IServiceCollection AddApiExtractorProviders(this IServiceCollection services, IReadOnlyList<ExtractorDefinition> definitions,
-        bool useBuiltIn)
+    public static IServiceCollection AddApiExtractorProviders(this IServiceCollection services, IReadOnlyList<ExtractorDefinition> definitions)
     {
         var library = Find("openlibrary");
         var google = Find("googlebooks");
         services.AddHttpClient(OpenLibraryEditionProvider.ProviderId);
         services.AddSingleton<OpenLibraryEditionProvider>();
-        if (useBuiltIn || library?.Manifest.Operations.Any(operation => operation is "editionSearch" or "editionResolve") == true)
-            services.AddSingleton<IExternalEditionProvider>(provider => Wrap(library, provider.GetRequiredService<OpenLibraryEditionProvider>()));
-        services.AddSingleton<IAuthorPhotoLookup>(provider =>
+        if (library is not null && SupportsEditions(library))
+            services.AddSingleton<IExternalEditionProvider>(provider => new ApiEditionExtractor(library, provider.GetRequiredService<OpenLibraryEditionProvider>()));
+        if (library?.Manifest.Operations.Contains("authorProfile") == true)
         {
-            var transport = provider.GetRequiredService<OpenLibraryEditionProvider>();
-            return library?.Manifest.Operations.Contains("authorProfile") == true
-                ? new ApiAuthorProfileExtractor(library, transport)
-                : useBuiltIn ? transport : new EmptyAuthorPhotoLookup();
-        });
+            services.AddSingleton(provider =>
+                new ApiAuthorProfileExtractor(library, provider.GetRequiredService<OpenLibraryEditionProvider>()));
+            services.AddSingleton<IAuthorPhotoLookup>(provider => provider.GetRequiredService<ApiAuthorProfileExtractor>());
+        }
+        else
+            services.AddSingleton<IAuthorPhotoLookup, EmptyAuthorPhotoLookup>();
         services.AddSingleton<IAuthorProfileLookup>(provider => provider.GetRequiredService<IAuthorPhotoLookup>());
         services.AddHttpClient(GoogleBooksEditionProvider.ProviderId)
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();
         services.AddSingleton<GoogleBooksEditionProvider>();
-        if (useBuiltIn || google is not null)
-            services.AddSingleton<IExternalEditionProvider>(provider => Wrap(google, provider.GetRequiredService<GoogleBooksEditionProvider>()));
+        if (google is not null && SupportsEditions(google))
+            services.AddSingleton<IExternalEditionProvider>(provider => new ApiEditionExtractor(google, provider.GetRequiredService<GoogleBooksEditionProvider>()));
         return services;
 
         ExtractorDefinition? Find(string id) => definitions.SingleOrDefault(definition => definition.Manifest.Id == id);
-        IExternalEditionProvider Wrap(ExtractorDefinition? definition, IExternalEditionProvider transport) =>
-            definition is null ? transport : new ApiEditionExtractor(definition, transport, useBuiltIn);
+        static bool SupportsEditions(ExtractorDefinition definition) =>
+            definition.Manifest.Operations.Any(operation => operation is "editionSearch" or "editionResolve");
     }
 }
 
@@ -44,7 +44,7 @@ internal sealed class EmptyAuthorPhotoLookup : IAuthorPhotoLookup
         Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>());
 }
 
-internal sealed class ApiEditionExtractor(ExtractorDefinition definition, IExternalEditionProvider transport, bool useBuiltIn)
+internal sealed class ApiEditionExtractor(ExtractorDefinition definition, IExternalEditionProvider transport)
     : IExternalEditionProvider, IExternalEditionResolver
 {
     public string Id => transport.Id;
@@ -54,7 +54,7 @@ internal sealed class ApiEditionExtractor(ExtractorDefinition definition, IExter
     public async Task<IReadOnlyList<ExternalEdition>> SearchAsync(string title, string? author, int limit,
         string? credential, CancellationToken cancellationToken)
     {
-        if (!useBuiltIn && !definition.Manifest.Operations.Contains("editionSearch")) return [];
+        if (!definition.Manifest.Operations.Contains("editionSearch")) return [];
         var candidates = await transport.SearchAsync(title, author, limit, credential, cancellationToken);
         return await SelectAsync("editionSearch", candidates, cancellationToken);
     }
@@ -62,7 +62,7 @@ internal sealed class ApiEditionExtractor(ExtractorDefinition definition, IExter
     public async Task<ExternalEdition?> GetEditionAsync(string externalId, string? credential, CancellationToken cancellationToken)
     {
         if (transport is not IExternalEditionResolver resolver ||
-            !useBuiltIn && !definition.Manifest.Operations.Contains("editionResolve")) return null;
+            !definition.Manifest.Operations.Contains("editionResolve")) return null;
         var candidate = await resolver.GetEditionAsync(externalId, credential, cancellationToken);
         return candidate is null ? null :
             (await SelectAsync("editionResolve", [candidate], cancellationToken)).SingleOrDefault();
@@ -71,7 +71,6 @@ internal sealed class ApiEditionExtractor(ExtractorDefinition definition, IExter
     private async Task<IReadOnlyList<ExternalEdition>> SelectAsync(string operation, IReadOnlyList<ExternalEdition> candidates,
         CancellationToken token)
     {
-        if (!definition.Manifest.Operations.Contains(operation)) return candidates;
         var selected = await ApiExtractorSelection.SelectAsync(definition, operation, candidates, token);
         return selected.Select(index => candidates[index]).ToArray();
     }

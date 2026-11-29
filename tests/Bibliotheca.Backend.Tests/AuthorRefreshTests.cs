@@ -223,7 +223,7 @@ public class AuthorRefreshTests
         var options = new DbContextOptionsBuilder<BibliothecaDbContext>().UseSqlite(database.Database.GetDbConnection())
             .AddInterceptors(new DiacriticsInterceptor()).Options;
         await using var services = new ServiceCollection().AddScoped(_ => new BibliothecaDbContext(options))
-            .AddSingleton<IAuthorProfileLookup>(new ProfileLookup()).AddSingleton<IWookAuthorLookup>(new WookProfile()).BuildServiceProvider();
+            .AddSingleton<IAuthorProfileLookup>(new ProfileLookup()).AddSingleton<IAuthorBiographyLookup>(new WookProfile()).BuildServiceProvider();
         Assert.True(await Worker(services).ProcessNextAsync(default));
         var stored = await database.Authors.AsNoTracking().SingleAsync();
         Assert.Equal("/authors/OL1A", stored.SourceAuthorKey);
@@ -233,7 +233,7 @@ public class AuthorRefreshTests
     }
 
     [Fact]
-    public async Task WorkerPersistsValidatedBiographyAndKeepsWookPhoto()
+    public async Task WorkerPersistsValidatedBiographyAndPhoto()
     {
         await using var database = await TestDatabase.CreateDatabaseAsync();
         var author = new Author { AuthorName = "Linked author" };
@@ -243,7 +243,7 @@ public class AuthorRefreshTests
         var options = new DbContextOptionsBuilder<BibliothecaDbContext>().UseSqlite(database.Database.GetDbConnection())
             .AddInterceptors(new DiacriticsInterceptor()).Options;
         await using var services = new ServiceCollection().AddScoped(_ => new BibliothecaDbContext(options))
-            .AddSingleton<IAuthorProfileLookup>(new ProfileLookup()).AddSingleton<IWookAuthorLookup>(new WookProfile())
+            .AddSingleton<IAuthorProfileLookup>(new ProfileLookup())
             .AddSingleton<IAuthorBiographyLookup>(new BiographyFixture()).BuildServiceProvider();
 
         Assert.True(await Worker(services).ProcessNextAsync(default));
@@ -264,14 +264,16 @@ public class AuthorRefreshTests
             Assert.Equal("Linked author", name);
             Assert.Equal("9780140328721", Assert.Single(editions).Isbn);
             return Task.FromResult<AuthorBiographyResult?>(new("Biography from JavaScript",
-                "https://www.wook.pt/autor/linked-author/42"));
+                "https://www.wook.pt/autor/linked-author/42", PhotoUrl: "https://img.wook.pt/author.jpg"));
         }
     }
 
-    private sealed class WookProfile : IWookAuthorLookup
+    private sealed class WookProfile : IAuthorBiographyLookup
     {
-        public Task<WookAuthorResult?> FindAsync(string name, IReadOnlyList<WookAuthorEdition> editions, CancellationToken token) =>
-            Task.FromResult<WookAuthorResult?>(new("https://img.wook.pt/author.jpg", new string('A', 150), "https://www.wook.pt/autor/linked-author/123"));
+        public string Id => "wook";
+
+        public Task<AuthorBiographyResult?> FindAsync(string name, IReadOnlyList<AuthorBiographyEdition> editions, CancellationToken token) =>
+            Task.FromResult<AuthorBiographyResult?>(new(new string('A', 150), "https://www.wook.pt/autor/linked-author/123", PhotoUrl: "https://img.wook.pt/author.jpg"));
     }
 
     [Fact]

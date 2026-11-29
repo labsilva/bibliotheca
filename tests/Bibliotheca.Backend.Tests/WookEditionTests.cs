@@ -3,6 +3,8 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Fetchers;
+using Bibliotheca.Backend.Extractors;
+using static Bibliotheca.Backend.Tests.JavaScriptExtractorTests;
 using Bibliotheca.Backend.Services;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
@@ -20,7 +22,7 @@ public partial class HttpApplicationTests
     private const string WookCanonical = "https://www.wook.pt/livro/ensaio-sobre-a-cegueira-ilustrado/32256945";
     private const string WookImage = "https://img.wook.pt/capas/32256945.jpg";
 
-    [Fact]
+    [ExtractorBrowserFact]
     public async Task WookContributesDistinctEditionsAndImportsTheSelectedDetail()
     {
         var directory = Directory.CreateTempSubdirectory("bibliotheca-wook-tests-");
@@ -29,7 +31,7 @@ public partial class HttpApplicationTests
             var search = new WookReaderFixture((url, _) => Task.FromResult(url.AbsolutePath switch
             {
                 "/pesquisa" => new WookPage(url.AbsoluteUri, 200, WookSearchHtml),
-                "/" + WookIllustrated => new WookPage(WookCanonical, 200, WookProductHtml),
+                "/" + WookIllustrated or "/livro/ensaio-sobre-a-cegueira-ilustrado/32256945" => new WookPage(WookCanonical, 200, WookProductHtml),
                 _ => throw new InvalidOperationException("Unexpected Wook address.")
             }));
             var secondary = new ExternalProviderFixture("bookFixture", (_, _, _, _, _) =>
@@ -46,8 +48,7 @@ public partial class HttpApplicationTests
                 }));
                 builder.ConfigureTestServices(services =>
                 {
-                    services.RemoveAll<IWookPageReader>();
-                    services.AddSingleton<IWookPageReader>(search);
+                    services.AddHttpClient(ExtractorRuntime.ClientName).ConfigurePrimaryHttpMessageHandler(() => search);
                     services.AddSingleton<IExternalEditionProvider>(secondary);
                 });
             });
@@ -84,7 +85,7 @@ public partial class HttpApplicationTests
                     Assert.Null(illustrated.Publisher);
                     Assert.Equal("wook", Assert.Single(illustrated.Sources).ProviderId);
                 });
-            var query = QueryHelpers.ParseQuery(Assert.Single(search.Requests).Query);
+            var query = QueryHelpers.ParseQuery(Assert.Single(search.Requests, address => address.AbsolutePath == "/pesquisa").Query);
             Assert.Equal("Ensaio sobre a Cegueira José Saramago", query["keyword"].ToString());
 
             const string importPath = "/api/external-editions/import";
@@ -113,7 +114,7 @@ public partial class HttpApplicationTests
 
             using var repeated = await api.PostAsJsonAsync(importPath, request);
             Assert.Equal(HttpStatusCode.OK, repeated.StatusCode);
-            Assert.Equal(2, search.Requests.Count);
+            Assert.Single(search.Requests, address => address.AbsolutePath == "/" + WookIllustrated);
             var refreshed = await api.GetFromJsonAsync<ExternalEditionSearchResponse>(url);
             Assert.Equal(book.BookId, Assert.Single(refreshed!.Items, edition => edition.ExternalId == WookIllustrated).BookId);
         }
@@ -123,7 +124,7 @@ public partial class HttpApplicationTests
         }
     }
 
-    [Fact]
+    [ExtractorBrowserFact]
     public async Task WookHandlesEmptySearchBlockedPagesMissingDetailsAndCancellation()
     {
         var directory = Directory.CreateTempSubdirectory("bibliotheca-wook-failures-");
@@ -146,8 +147,7 @@ public partial class HttpApplicationTests
                 }));
                 builder.ConfigureTestServices(services =>
                 {
-                    services.RemoveAll<IWookPageReader>();
-                    services.AddSingleton<IWookPageReader>(reader);
+                    services.AddHttpClient(ExtractorRuntime.ClientName).ConfigurePrimaryHttpMessageHandler(() => reader);
                     services.AddSingleton<IExternalEditionProvider>(new ExternalProviderFixture("bookFixture", (_, _, _, _, _) =>
                         Task.FromResult<IReadOnlyList<ExternalEdition>>([new("fallback", "Fallback edition")])));
                 });
@@ -165,7 +165,7 @@ public partial class HttpApplicationTests
             Assert.Equal("fallback", Assert.Single(results.Items).ExternalId);
 
             page = page with { Status = 200, Html = "<main><h1>Unexpected search page</h1></main>" };
-            await Assert.ThrowsAsync<InvalidDataException>(() => provider.SearchAsync("Ensaio", null, 5, null, default));
+            await Assert.ThrowsAsync<Jint.Runtime.PromiseRejectedException>(() => provider.SearchAsync("Ensaio", null, 5, null, default));
             page = page with { Url = "https://www.wook.pt/" + WookIllustrated, Html = WookMinimalProductHtml };
             var redirected = Assert.Single(await provider.SearchAsync("Ensaio", null, 5, null, default));
             Assert.Equal(WookIllustrated, redirected.ExternalId);
@@ -190,14 +190,23 @@ public partial class HttpApplicationTests
         }
     }
 
-    private sealed class WookReaderFixture(Func<Uri, CancellationToken, Task<WookPage>> read) : IWookPageReader
+    private sealed class WookReaderFixture(Func<Uri, CancellationToken, Task<WookPage>> read) : HttpMessageHandler
     {
         public List<Uri> Requests { get; } = [];
 
-        public Task<WookPage> ReadAsync(Uri address, CancellationToken cancellationToken)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            var address = request.RequestUri!;
+            if (address.AbsolutePath.StartsWith("/imagens/", StringComparison.Ordinal) || address.Host == "img.wook.pt")
+                return new(HttpStatusCode.NotFound);
             Requests.Add(address);
-            return read(address, cancellationToken);
+            var page = await read(address, cancellationToken);
+            if (page.Status == 200 && new Uri(page.Url).AbsolutePath != address.AbsolutePath)
+                return new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(page.Url) } };
+            return new((HttpStatusCode)page.Status)
+            {
+                Content = new StringContent(page.Html, System.Text.Encoding.UTF8, "text/html")
+            };
         }
     }
 

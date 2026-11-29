@@ -12,8 +12,8 @@ internal sealed class AuthorRefreshProfiles(ILogger<AuthorRefreshWorker> logger)
         Author? author, CancellationToken cancellationToken)
     {
         AuthorProfile? profile = null;
-        WookAuthorResult? wook = null;
-        BertrandAuthorResult? bertrand = null;
+        AuthorBiographyResult? wook = null;
+        AuthorBiographyResult? bertrand = null;
         AuthorBiographyResult? additional = null;
         string? error = author is null ? "The author was deleted." : null;
         if (author is not null)
@@ -33,40 +33,21 @@ internal sealed class AuthorRefreshProfiles(ILogger<AuthorRefreshWorker> logger)
                 var biographyExtractors = services.GetServices<IAuthorBiographyLookup>()
                     .ToDictionary(extractor => extractor.Id, StringComparer.Ordinal);
                 biographyExtractors.TryGetValue("wook", out var wookExtractor);
-                var wookLookup = services.GetService<IWookAuthorLookup>();
-                if (wookLookup is not null || wookExtractor is not null)
+                if (wookExtractor is not null)
                 {
                     var editions = await database.Books.AsNoTracking().Where(book => book.Authors!.Any(a => a.AuthorId == author.AuthorId))
-                        .OrderBy(book => book.BookId).Select(book => new WookAuthorEdition(book.Isbn,
+                        .OrderBy(book => book.BookId).Select(book => new AuthorBiographyEdition(book.Isbn,
                             database.BookEditionReferences.Where(r => r.BookId == book.BookId && r.ProviderId == "wook")
                                 .OrderBy(r => r.ExternalId).Select(r => r.ExternalId).FirstOrDefault())).ToArrayAsync(timeout.Token);
-                    var prioritized = editions.OrderByDescending(e => e.WookId is not null)
+                    var prioritized = editions.OrderByDescending(e => e.ExternalId is not null)
                         .ThenByDescending(e => EditionIsbn.Normalize(e.Isbn) is not null).Take(3).ToArray();
-                    var biography = await FindBiographyAsync(wookExtractor, author,
-                        prioritized.Select(edition => new AuthorBiographyEdition(edition.Isbn, edition.WookId)).ToArray(),
-                        timeout.Token);
-                    try
-                    {
-                        if (wookLookup is not null)
-                            wook = await wookLookup.FindAsync(author.AuthorName, prioritized, timeout.Token);
-                    }
-                    catch (Exception exception) when (!timeout.IsCancellationRequested)
-                    {
-                        logger.LogWarning("Wook author refresh failed for {AuthorId}: {FailureType}", author.AuthorId, exception.GetType().Name);
-                        if (profile is null && biography is null) error = "Wook author lookup failed.";
-                    }
-                    if (biography is { Ambiguous: true })
-                        wook = new(null, null, null, true);
-                    else if (biography is not null)
-                        wook = new(biography.PhotoUrl ?? wook?.PhotoUrl, biography.Biography ?? wook?.Biography,
-                            biography.Biography is not null ? biography.SourceUrl : wook?.SourceUrl);
+                    wook = await FindBiographyAsync(wookExtractor, author, prioritized, timeout.Token);
                 }
                 biographyExtractors.TryGetValue("bertrand", out var bertrandExtractor);
                 var additionalExtractors = biographyExtractors.Values
                     .Where(extractor => extractor.Id is not ("wook" or "bertrand"))
                     .OrderBy(extractor => extractor.Priority).ThenBy(extractor => extractor.Id, StringComparer.Ordinal).ToArray();
-                var bertrandLookup = services.GetService<BertrandAuthorLookup>();
-                if (bertrandLookup is not null || bertrandExtractor is not null || additionalExtractors.Length > 0)
+                if (bertrandExtractor is not null || additionalExtractors.Length > 0)
                 {
                     var isbns = await database.Books.AsNoTracking()
                         .Where(book => book.Isbn != null && book.Authors!.Any(a => a.AuthorId == author.AuthorId))
@@ -74,20 +55,7 @@ internal sealed class AuthorRefreshProfiles(ILogger<AuthorRefreshWorker> logger)
                         .Select(group => group.Key).Take(3).ToArrayAsync(timeout.Token);
                     var editions = isbns.Select(isbn => new AuthorBiographyEdition(isbn)).ToArray();
                     var biography = await FindBiographyAsync(bertrandExtractor, author, editions, timeout.Token);
-                    try
-                    {
-                        if (bertrandLookup is not null)
-                            bertrand = await bertrandLookup.FindAsync(author.AuthorName, isbns, timeout.Token);
-                    }
-                    catch (Exception exception) when (!timeout.IsCancellationRequested)
-                    {
-                        logger.LogWarning("Bertrand author refresh failed for {AuthorId}: {FailureType}", author.AuthorId, exception.GetType().Name);
-                    }
-                    if (biography is { Ambiguous: true } && bertrand is not null)
-                        bertrand = bertrand with { Biography = null };
-                    else if (biography is not null)
-                        bertrand = new(biography.Biography ?? bertrand?.Biography, biography.PhotoUrl ?? bertrand?.PhotoUrl,
-                            biography.Biography is not null ? biography.SourceUrl! : bertrand?.SourceUrl ?? biography.SourceUrl!);
+                    bertrand = biography is { Ambiguous: false } ? biography : null;
 
                     if (string.IsNullOrWhiteSpace(author.Biography) &&
                         string.IsNullOrWhiteSpace(profile?.Biography) && string.IsNullOrWhiteSpace(wook?.Biography) &&
@@ -102,8 +70,6 @@ internal sealed class AuthorRefreshProfiles(ILogger<AuthorRefreshWorker> logger)
                         }
                     }
 
-                    if ((bertrand is not null || additional is not null) && error == "Wook author lookup failed.")
-                        error = null;
                 }
                 if (openFailure is not null && wook is null && bertrand is null && profile is null && additional is null)
                     error = "Author profile providers unavailable.";
@@ -196,8 +162,8 @@ internal sealed class AuthorRefreshProfiles(ILogger<AuthorRefreshWorker> logger)
     }
 }
 
-internal sealed record AuthorRefreshResolution(AuthorProfile? Profile, WookAuthorResult? Wook,
-    BertrandAuthorResult? Bertrand, AuthorBiographyResult? Additional, string? Error)
+internal sealed record AuthorRefreshResolution(AuthorProfile? Profile, AuthorBiographyResult? Wook,
+    AuthorBiographyResult? Bertrand, AuthorBiographyResult? Additional, string? Error)
 {
     public bool IsAmbiguous => Wook?.Ambiguous == true;
 

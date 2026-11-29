@@ -246,19 +246,20 @@ async function extractEditions(host, operation, input) {
         [link, "title"], [".authors, .author, [itemprop='author']", null], [null, "data-isbn"],
         ["[itemprop='isbn'], .isbn", null], ["[itemprop='inLanguage'], .language", null],
         ["[itemprop='publisher'], .publisher", null], ["img[data-src]", "data-src"], ["img[src]", "src"],
-        ["[itemprop='datePublished'], .publication-date, .year", null]
+        ["[itemprop='datePublished'], .publication-date, .year", null],
+        ["time[itemprop='datePublished']", "datetime"]
     ]);
     const fallbackLinks = await host.rows(area + " :is(" + link + "):not(:is(header *, footer *, nav *, aside *))",
         [[null, "href"], [null, null], [null, "title"]]);
     const editions = new Map();
-    for (const [href, heading, label, author, isbn, isbnText, language, publisher, lazy, image, date] of rows.concat(fallbackLinks)) {
+    for (const [href, heading, label, author, isbn, isbnText, language, publisher, lazy, image, date, dateTime] of rows.concat(fallbackLinks)) {
         const address = productAddress(href);
         const title = clean(heading) ?? clean(label);
         const key = address?.split("/").at(-1);
         if (!key || !title || editions.has(key)) continue;
-        const published = publicationDate(clean(date));
+        const published = publicationDate(clean(dateTime) ?? clean(date));
         editions.set(key, {
-            externalId: address.slice(origin.length + 1), title, author: clean(author), isbn: normalizedIsbn(isbn ?? isbnText),
+            externalId: address.slice(origin.length + 1), title, author: clean(author)?.replace(/^de\s+/i, ""), isbn: normalizedIsbn(isbn ?? isbnText),
             language: clean(language), publisher: clean(publisher), sourceUrl: address, format: editionFormat(address),
             coverUrl: coverAddress((lazy ?? image)?.replace(/\s+\d+(?:\.\d+)?[wx]$/, "")),
             year: published ? Number(published.slice(0, 4)) : undefined

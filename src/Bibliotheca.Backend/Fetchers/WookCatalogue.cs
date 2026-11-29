@@ -6,6 +6,8 @@ using Bibliotheca.Backend.Services;
 
 namespace Bibliotheca.Backend.Fetchers;
 
+public sealed record WookPage(string Url, int Status, string Html);
+
 internal static partial class WookCatalogue
 {
     internal static readonly Uri Origin = new("https://www.wook.pt/");
@@ -13,6 +15,35 @@ internal static partial class WookCatalogue
     private const string IllustratorsSelector = "[itemprop='illustrator'], [data-role='illustrator' i], .illustrator";
     private const string TitleSelector = "[itemprop='name'], .product-title, .book-title, .title, h2, h3";
     private static readonly CultureInfo Portuguese = CultureInfo.GetCultureInfo("pt-PT");
+
+    internal static FetchedBook ParseSavedProduct(string url, string content)
+    {
+        var location = Uri.TryCreate(url, UriKind.Absolute, out var address) ? address : WookCatalogue.Origin;
+        if (WookCatalogue.IsWookAddress(url) &&
+            location.AbsolutePath.TrimEnd('/') is "/pesquisa" or "/en/pesquisa" &&
+            WookCatalogue.ReadSearch(new WookPage(url, 200, content), 1, CancellationToken.None).Count == 0)
+            return new FetchedBook { Success = false, Url = url };
+
+        var detail = WookCatalogue.ReadProduct(content, location);
+        var book = new FetchedBook
+        {
+            Title = detail.Title,
+            Subtitle = detail.Subtitle!,
+            Isbn = detail.Isbn ?? "",
+            Authors = detail.Authors,
+            HasStructuredAuthors = detail.HasStructuredAuthors,
+            PublishedBy = detail.Publisher!,
+            PublishedOn = detail.PublishedOn,
+            Url = url,
+            Success = detail.Isbn is not null
+        };
+        book.Metadata.AddNonNull(FetchedBook.FetchedBookMetadataCollection, detail.Collection);
+        book.Metadata.AddNonNull(FetchedBook.FetchedBookMetadataTotalPages, detail.Pages);
+        book.Metadata.AddNonNull(FetchedBook.FetchedBookMetadataLanguage, detail.Language);
+        book.Metadata.AddNonNull(FetchedBook.FetchedBookMetadataSynopsis, detail.Synopsis);
+        book.Metadata.AddNonNull(FetchedBook.FetchedBookMetadataGenres, detail.Genres);
+        return book;
+    }
 
     internal static bool IsWookAddress(string? value) =>
         Uri.TryCreate(value, UriKind.Absolute, out var address) && address.Scheme == Uri.UriSchemeHttps &&

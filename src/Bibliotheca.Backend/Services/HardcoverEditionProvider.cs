@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.RateLimiting;
@@ -9,8 +10,8 @@ using Bibliotheca.Backend.Extractors;
 
 namespace Bibliotheca.Backend.Services;
 
-internal sealed class HardcoverEditionProvider(IHttpClientFactory clients, ExtractorDefinition? extractor = null,
-    ILogger<HardcoverEditionProvider>? logger = null, bool useBuiltIn = true)
+internal sealed class HardcoverEditionProvider(IHttpClientFactory clients, ExtractorDefinition extractor,
+    ILogger<HardcoverEditionProvider>? logger = null)
     : IExternalEditionProvider, IExternalEditionResolver, IDisposable
 {
     public const string ProviderId = "hardcover";
@@ -62,19 +63,10 @@ internal sealed class HardcoverEditionProvider(IHttpClientFactory clients, Extra
     public async Task<IReadOnlyList<ExternalEdition>> SearchAsync(
         string title, string? author, int limit, string? credential, CancellationToken cancellationToken)
     {
+        if (!extractor.Manifest.Operations.Contains("editionSearch")) return [];
         var phrase = string.IsNullOrWhiteSpace(author) ? title : $"{title} {author}";
         using var client = clients.CreateClient(ProviderId);
-        if (extractor?.Manifest.Operations.Contains("editionSearch") == true)
-            return await ExtractSearchAsync(client, phrase, limit, credential, cancellationToken);
-        if (!useBuiltIn) return [];
-
-        var ids = await SearchWorksAsync(client, phrase, Math.Min(5, limit), credential, cancellationToken);
-        if (ids.Length == 0) return [];
-
-        var books = await ReadEditionsAsync(client, ids, limit, credential, cancellationToken);
-        var workOrder = ids.Select((id, index) => (id, index)).ToDictionary(item => item.id, item => item.index);
-        return books.OrderBy(book => workOrder[book.Id])
-            .SelectMany(book => book.Editions ?? []).Select(ToEdition).OfType<ExternalEdition>().Take(limit).ToArray();
+        return await ExtractSearchAsync(client, phrase, limit, credential, cancellationToken);
     }
 
     private async Task<IReadOnlyList<ExternalEdition>> ExtractSearchAsync(HttpClient client, string phrase, int limit,
@@ -83,8 +75,7 @@ internal sealed class HardcoverEditionProvider(IHttpClientFactory clients, Extra
         int[] ids = [];
         List<ExternalEdition> candidates = [];
         var stage = 0;
-        var json = await JintExtractorExecutor.EvaluateAsync(extractor!.Script, "editionSearch", "", CallAsync, token,
-            ProviderId, logger, hostBindings: HostBindings);
+        var json = await EvaluateAsync("editionSearch", CallAsync, token);
         var selection = JsonSerializer.Deserialize<int[]>(json);
         if ((Volatile.Read(ref stage) != 4 && (Volatile.Read(ref stage) != 2 || ids.Length != 0)) ||
             selection is null || selection.Length > candidates.Count ||
@@ -151,13 +142,12 @@ internal sealed class HardcoverEditionProvider(IHttpClientFactory clients, Extra
             return null;
 
         using var client = clients.CreateClient(ProviderId);
-        if (extractor?.Manifest.Operations.Contains("editionResolve") != true)
-            return useBuiltIn ? await ReadEditionAsync(client, id, credential, cancellationToken) : null;
+        if (!extractor.Manifest.Operations.Contains("editionResolve"))
+            return null;
 
         ExternalEdition? edition = null;
         var called = 0;
-        var json = await JintExtractorExecutor.EvaluateAsync(extractor.Script, "editionResolve", "", CallAsync,
-            cancellationToken, ProviderId, logger, hostBindings: HostBindings);
+        var json = await EvaluateAsync("editionResolve", CallAsync, cancellationToken);
         var selection = JsonSerializer.Deserialize<int?>(json);
         if (Volatile.Read(ref called) != 2 || selection != (edition is null ? null : (int?)id))
             throw new InvalidDataException("Hardcover extractor resolved an invalid edition.");
@@ -172,6 +162,32 @@ internal sealed class HardcoverEditionProvider(IHttpClientFactory clients, Extra
             edition = await ReadEditionAsync(client, id, credential, cancellationToken);
             Volatile.Write(ref called, 2);
             return edition is null ? "null" : id.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    private async Task<string> EvaluateAsync(string operation, Func<string, string, string, Task<string>> call,
+        CancellationToken token)
+    {
+        ExceptionDispatchInfo? httpFailure = null;
+        try
+        {
+            return await JintExtractorExecutor.EvaluateAsync(extractor.Script, operation, "", CallAsync, token,
+                ProviderId, logger, hostBindings: HostBindings);
+        }
+        catch (Jint.Runtime.PromiseRejectedException) when (Volatile.Read(ref httpFailure) is { } failure)
+        {
+            failure.Throw();
+            throw;
+        }
+
+        async Task<string> CallAsync(string method, string action, string argument)
+        {
+            try { return await call(method, action, argument); }
+            catch (HttpRequestException exception)
+            {
+                Interlocked.CompareExchange(ref httpFailure, ExceptionDispatchInfo.Capture(exception), null);
+                throw;
+            }
         }
     }
 

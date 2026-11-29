@@ -7,17 +7,6 @@ namespace Bibliotheca.Backend.Fetchers;
 public class PlaywrightFetcher(IOptions<PlaywrightOptions> options)
 {
     private static readonly HttpClient DiscoveryClient = new() { Timeout = TimeSpan.FromSeconds(10) };
-    protected Task<(string Url, string Html)> ReadPageAsync(string url, CancellationToken cancellationToken) =>
-        WithBrowserAsync(async browser =>
-        {
-            await using var context = await NewContextAsync(browser);
-            var page = await context.NewPageAsync();
-            var response = await page.GotoAsync(url);
-            if (response is not null && response.Status >= 400)
-                throw new PageNavigationException(response.Status, response.Url);
-            return (page.Url, await page.ContentAsync());
-        }, cancellationToken);
-
     protected static Task<IBrowserContext> NewContextAsync(IBrowser browser) =>
         browser.NewContextAsync();
 

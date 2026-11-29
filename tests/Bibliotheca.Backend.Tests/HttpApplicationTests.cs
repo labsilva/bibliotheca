@@ -424,7 +424,6 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             }).Build();
             await using var services = new ServiceCollection()
                 .AddLogging().AddOptions()
-                .AddSingleton<IBertrandReader, BertrandReader>().AddSingleton<BertrandCatalogueLookup>()
                 .AddExtractors(configuration, directory.FullName)
                 .BuildServiceProvider();
             var extractor = services.GetRequiredKeyedService<IExtractor>("fixture");
@@ -433,21 +432,30 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
 
             var metadata = services.GetServices<IBookFetcher>().ToArray();
             var covers = services.GetServices<ICoverFetcher>().ToArray();
-            Assert.Contains(metadata, fetcher => fetcher is WookBookFetcher);
-            Assert.DoesNotContain(covers, fetcher => fetcher is WookCoverFetcher);
-            Assert.Equal(4, Assert.Single(metadata.OfType<JavaScriptExtractorFetcher>()).Priority);
-            Assert.Equal(0, Assert.Single(covers.OfType<JavaScriptExtractorFetcher>()).Priority);
+            Assert.Equal(4, Assert.IsType<JavaScriptExtractorFetcher>(Assert.Single(metadata)).Priority);
+            Assert.Equal(0, Assert.IsType<JavaScriptExtractorFetcher>(Assert.Single(covers)).Priority);
 
-            configuration["Extractors:UseBuiltInProviders"] = "false";
-            await using var packageOnly = new ServiceCollection().AddLogging().AddOptions()
-                .AddExtractors(configuration, directory.FullName).BuildServiceProvider();
-            Assert.IsType<JavaScriptExtractorFetcher>(Assert.Single(packageOnly.GetServices<IBookFetcher>()));
-            Assert.IsType<JavaScriptExtractorFetcher>(Assert.Single(packageOnly.GetServices<ICoverFetcher>()));
-            Assert.Empty(packageOnly.GetServices<IExternalEditionProvider>());
-            Assert.Null(packageOnly.GetService<IWookAuthorLookup>());
-            Assert.Null(packageOnly.GetService<BertrandAuthorLookup>());
         }
         finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task BundledPackagesAreRegisteredWithoutDeploymentOverrides()
+    {
+        var configuration = new ConfigurationBuilder().Build();
+        await using var services = new ServiceCollection().AddLogging().AddOptions()
+            .AddSingleton<IConfiguration>(configuration).AddExtractors(configuration, AppContext.BaseDirectory).BuildServiceProvider();
+
+        Assert.Equal(["amazon", "bertrand", "goodreads", "googlebooks", "hardcover", "isbndb", "openlibrary", "wook"],
+            services.GetServices<ExtractorDefinition>().Select(item => item.Manifest.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["bertrand", "goodreads", "wook"],
+            services.GetServices<IBookFetcher>().Cast<JavaScriptExtractorFetcher>().Select(item => item.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["amazon", "bertrand", "goodreads", "isbndb", "wook"],
+            services.GetServices<ICoverFetcher>().Cast<JavaScriptExtractorFetcher>().Select(item => item.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["bertrand", "wook"],
+            services.GetServices<IAuthorBiographyLookup>().Select(item => item.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["googleBooks", "hardcover", "openLibrary", "wook"],
+            services.GetServices<IExternalEditionProvider>().Select(item => item.Id).Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -470,7 +478,6 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Extractors:Directory"] = directory.FullName,
-                ["Extractors:UseBuiltInProviders"] = "false",
                 ["Extractors:Providers:googlebooks:Enabled"] = "true",
                 ["Extractors:Providers:googlebooks:ResourceOrigins:0"] = "https://www.googleapis.com"
             }).Build();

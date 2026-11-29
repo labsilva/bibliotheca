@@ -198,8 +198,8 @@ public partial class HttpApplicationTests
             builder.ConfigureTestServices(services =>
             {
                 services.RemoveAll<IAuthorPhotoLookup>();
-                services.AddSingleton(services =>
-                    services.GetServices<IExternalEditionProvider>().OfType<IAuthorPhotoLookup>().Single());
+                services.AddSingleton<IAuthorPhotoLookup>(services =>
+                    services.GetRequiredService<Bibliotheca.Backend.Extractors.ApiAuthorProfileExtractor>());
                 services.AddHttpClient("openLibrary").ConfigurePrimaryHttpMessageHandler(() => handler);
             });
         });

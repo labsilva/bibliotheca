@@ -1,0 +1,79 @@
+{
+  "Providers": {
+    "amazon": {
+      "Enabled": true,
+      "NavigationOrigins": [
+        "https://www.amazon.com"
+      ],
+      "ResourceOrigins": [
+        "https://m.media-amazon.com",
+        "https://images-na.ssl-images-amazon.com"
+      ]
+    },
+    "bertrand": {
+      "Enabled": true,
+      "NavigationOrigins": [
+        "https://www.bertrand.pt"
+      ],
+      "ResourceOrigins": [
+        "https://www.bertrand.pt",
+        "https://img.bertrand.pt"
+      ],
+      "AuthorBiographyEnabled": true
+    },
+    "goodreads": {
+      "Enabled": true,
+      "NavigationOrigins": [
+        "https://www.goodreads.com"
+      ],
+      "ResourceOrigins": [
+        "https://www.goodreads.com",
+        "https://images-na.ssl-images-amazon.com",
+        "https://i.gr-assets.com"
+      ]
+    },
+    "googlebooks": {
+      "Enabled": true,
+      "NavigationOrigins": [],
+      "ResourceOrigins": [
+        "https://www.googleapis.com"
+      ]
+    },
+    "hardcover": {
+      "Enabled": true,
+      "NavigationOrigins": [],
+      "ResourceOrigins": [
+        "https://api.hardcover.app"
+      ]
+    },
+    "isbndb": {
+      "Enabled": true,
+      "NavigationOrigins": [
+        "https://isbndb.com"
+      ],
+      "ResourceOrigins": [
+        "https://isbndb.com",
+        "https://images.isbndb.com"
+      ]
+    },
+    "openlibrary": {
+      "Enabled": true,
+      "NavigationOrigins": [],
+      "ResourceOrigins": [
+        "https://openlibrary.org",
+        "https://en.wikipedia.org"
+      ]
+    },
+    "wook": {
+      "Enabled": true,
+      "NavigationOrigins": [
+        "https://www.wook.pt"
+      ],
+      "ResourceOrigins": [
+        "https://www.wook.pt",
+        "https://img.wook.pt"
+      ],
+      "AuthorBiographyEnabled": true
+    }
+  }
+}

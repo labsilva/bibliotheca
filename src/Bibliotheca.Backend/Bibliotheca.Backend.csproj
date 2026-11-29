@@ -196,4 +196,11 @@
     </Content>
   </ItemGroup>
 
+  <ItemGroup>
+    <Content Include="../../extractors/**/*.json;../../extractors/**/*.js"
+             Link="bundled-extractors/%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Remove="Extractors/bundled-extractors.json" />
+    <EmbeddedResource Include="Extractors/bundled-extractors.json" LogicalName="BundledExtractorSettings" />
+  </ItemGroup>
 </Project>

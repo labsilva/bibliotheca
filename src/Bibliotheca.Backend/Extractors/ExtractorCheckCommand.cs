@@ -45,7 +45,6 @@ internal static class ExtractorCheckCommand
         try
         {
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = [] });
-            builder.Configuration["Extractors:UseBuiltInProviders"] = "false";
             builder.Logging.ClearProviders();
             builder.Logging.AddSimpleConsole();
             builder.Services.Configure<ConsoleLoggerOptions>(options => options.LogToStandardErrorThreshold = LogLevel.Trace);

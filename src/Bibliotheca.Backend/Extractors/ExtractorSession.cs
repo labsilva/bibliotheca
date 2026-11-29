@@ -30,6 +30,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     private Uri? coverRequest;
     private IPage? coverPage;
     private Uri? requestedNavigation;
+    private bool requestedNavigationNotFound;
     private ExtractorResponse? canonicalResponse;
     private string? sourceRequestUrl;
     private bool sourceCommitted;
@@ -47,6 +48,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         }
     }
     public FetchedCover? Cover { get; private set; }
+    public ExtractorOriginBlockedException? NavigationPolicyFailure { get; private set; }
     public HttpRequestException? RequestFailure { get; private set; }
     public System.Collections.Concurrent.ConcurrentDictionary<Uri, byte> Visited { get; } = new();
     public System.Collections.Concurrent.ConcurrentDictionary<(Uri Edition, Uri Profile, string Name), byte> AuthorEvidence { get; } = new();
@@ -70,6 +72,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         var isNavigation = request.IsNavigationRequest || request.ResourceType == "document";
         var mainNavigation = isNavigation && request.Frame == page.MainFrame;
         var coverNavigation = isNavigation && coverPage is not null && request.Frame == coverPage.MainFrame;
+        var downloadingCover = coverNavigation || request.ResourceType == "fetch" && request.Url == coverRequest?.AbsoluteUri;
         var origins = isNavigation && !coverNavigation ? manifest.NavigationOrigins : manifest.ResourceOrigins;
         if (mainNavigation)
         {
@@ -78,6 +81,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
             sourceCommitted = false;
             Cover = null;
             RequestFailure = null;
+            NavigationPolicyFailure = null;
         }
 
         try
@@ -85,6 +89,9 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
             if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var url) || !ExtractorDefinition.Allows(url, origins) ||
                 (coverNavigation && url != coverRequest))
             {
+                ExtractorTelemetry.RecordBlockedOrigin(manifest.Id, operation);
+                if (mainNavigation)
+                    NavigationPolicyFailure = new("Extractor navigation requires an approved HTTPS origin.");
                 logger?.LogDebug("Extractor {ExtractorId} {Operation} blocked {ResourceType} origin {Host}",
                     manifest.Id, operation, request.ResourceType, url?.IdnHost);
                 await route.AbortAsync();
@@ -103,7 +110,6 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
             // offline and receives the final response from our origin-checking transport.
             var headers = (await request.AllHeadersAsync()).Where(pair => RequestHeaders.Contains(pair.Key))
                 .ToDictionary();
-            var downloadingCover = coverNavigation || request.ResourceType == "fetch" && url == coverRequest;
             var explicitNavigation = mainNavigation && request.Method == "GET" && requestedNavigation == url;
             var response = mainNavigation && canonicalResponse is { } cached && cached.Url == url
                 ? cached
@@ -111,6 +117,8 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
                     downloadingCover ? CoverDownloader.MaxCoverBytes : MaxDocumentBytes,
                     new HttpMethod(request.Method), request.PostDataBuffer, headers, token,
                     sameOriginRedirects: true, rejectRedirects: downloadingCover, canonicalNavigation: explicitNavigation);
+            if (explicitNavigation && response.Status == 404)
+                requestedNavigationNotFound = true;
             if (explicitNavigation && response.Url != url && response.Status is >= 200 and < 300 &&
                 response.MediaType?.ToLowerInvariant() is ("text/html" or "application/xhtml+xml"))
             {
@@ -152,10 +160,16 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         catch (Exception exception) when (exception is InvalidDataException or HttpRequestException or
             IOException or PlaywrightException or OperationCanceledException)
         {
-            if ((mainNavigation || coverNavigation) && exception is HttpRequestException requestFailure)
+            if (ExtractorTelemetry.Classify(exception) == ExtractorTelemetry.OriginBlocked)
+            {
+                ExtractorTelemetry.RecordBlockedOrigin(manifest.Id, operation);
+                if (mainNavigation)
+                    NavigationPolicyFailure = new("Extractor navigation requires an approved HTTPS origin.");
+            }
+            else if ((mainNavigation || downloadingCover) && exception is HttpRequestException requestFailure)
                 RequestFailure = requestFailure;
             if (!token.IsCancellationRequested)
-                logger?.Log(mainNavigation || coverNavigation || request.ResourceType == "fetch" && coverRequest is not null
+                logger?.Log(mainNavigation || downloadingCover
                         ? LogLevel.Warning : LogLevel.Debug,
                     "Extractor {ExtractorId} {Operation} request failed: {ResourceType} {FailureType}",
                     manifest.Id, operation, request.ResourceType, exception switch
@@ -209,12 +223,16 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         switch (method)
         {
             case "goto":
+                NavigationPolicyFailure = null;
                 var destination = Resolve(input);
                 if (!ExtractorDefinition.Allows(destination, manifest.NavigationOrigins))
                 {
                     logger?.LogWarning("Extractor {ExtractorId} {Operation} blocked navigation origin {Host}",
                         manifest.Id, operation, destination.IdnHost);
-                    throw new InvalidDataException("Extractor navigation requires an approved HTTPS origin.");
+                    ExtractorTelemetry.RecordBlockedOrigin(manifest.Id, operation);
+                    var blocked = new ExtractorOriginBlockedException("Extractor navigation requires an approved HTTPS origin.");
+                    NavigationPolicyFailure = blocked;
+                    throw blocked;
                 }
                 return await NavigateAsync(destination);
 
@@ -290,9 +308,15 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
             }
             return navigation?.Status == 404 ? "null" : JsonSerializer.Serialize(Source?.AbsoluteUri);
         }
+        catch (PlaywrightException) when (requestedNavigationNotFound && !token.IsCancellationRequested)
+        {
+            // Headed Chromium can reject navigation to an empty HTTP 404 response.
+            return "null";
+        }
         finally
         {
             requestedNavigation = null;
+            requestedNavigationNotFound = false;
             canonicalResponse = null;
         }
     }
@@ -382,6 +406,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         var product = Source;
         if (!ExtractorDefinition.Allows(image, manifest.ResourceOrigins))
         {
+            ExtractorTelemetry.RecordBlockedOrigin(manifest.Id, operation);
             logger?.LogWarning("Extractor {ExtractorId} {Operation} blocked cover origin {Host}",
                 manifest.Id, operation, image.IdnHost);
             return "false";

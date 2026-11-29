@@ -1,15 +1,3 @@
-function normalizedIsbn(value) {
-    const isbn = String(value ?? "").replace(/[- ]/g, "").toUpperCase();
-    if (/^[0-9]{13}$/.test(isbn)) return isbn;
-    if (!/^[0-9]{9}[0-9X]$/.test(isbn)) return null;
-    const digits = isbn.slice(0, 9);
-    const check = (11 - [...digits].reduce((total, digit, index) => total + Number(digit) * (10 - index), 0) % 11) % 11;
-    if (isbn[9] !== (check === 10 ? "X" : String(check))) return null;
-    const prefix = "978" + digits;
-    const sum = [...prefix].reduce((total, digit, index) => total + Number(digit) * (index % 2 ? 3 : 1), 0);
-    return prefix + (10 - sum % 10) % 10;
-}
-
 const origin = "https://www.goodreads.com";
 const bookPath = /^\/book\/show\/\d+[\w.-]*(?:[?#].*)?$/;
 
@@ -20,15 +8,6 @@ function bookAddress(value) {
 
 function clean(value) {
     return value?.replace(/\s+/g, " ").trim() || undefined;
-}
-
-function publicationDate(value) {
-    const date = /^(\w+)\s+(\d{1,2}),?\s+(\d{4})/.exec(value ?? "");
-    if (!date) return undefined;
-    const months = ["January", "February", "March", "April", "May", "June",
-        "July", "August", "September", "October", "November", "December"];
-    const month = months.indexOf(date[1]) + 1;
-    return month ? date[3] + "-" + String(month).padStart(2, "0") + "-01" : undefined;
 }
 
 async function findBook(host, isbn) {
@@ -50,7 +29,7 @@ async function findBook(host, isbn) {
     await host.waitForSelector(".EditionDetails .DescListItem:has(> dt:text-is(\"ISBN\")) > dd");
     const detail = label => readDetail(host, label);
     const editionIsbn = (await detail("ISBN"))?.match(/^[0-9Xx-]+/)?.[0];
-    if (normalizedIsbn(editionIsbn) !== isbn) return null;
+    if (bibliotheca.helpers.v1.normalizeIsbn(editionIsbn) !== isbn) return null;
 
     return { editionUrl: product, isbn: editionIsbn };
 }
@@ -74,6 +53,7 @@ async function extract(host, operation, input) {
     }
     if (!title) return null;
     const published = (await detail("Published"))?.split(" by ");
+    const publication = bibliotheca.helpers.v1.parseDate(published?.[0]?.split(" (", 1)[0], "en-US");
     const pages = Number(/^(\d+)\s+pages/i.exec(await detail("Format") ?? "")?.[1]);
     const authors = ':is(.ContributorLinksList, .BookPageMetadataSection__contributor) ' +
         '.ContributorLink:not(:has(.ContributorLink__role:text-matches("illustrat", "i"))) .ContributorLink__name';
@@ -87,20 +67,11 @@ async function extract(host, operation, input) {
         language: await detail("Language") ?? "English",
         collection: await detail("Series"),
         publisher: published?.length > 1 ? published.at(-1) : undefined,
-        publishedOn: publicationDate(published?.[0]),
+        publishedOn: publication ? publication.slice(0, 8) + "01" : undefined,
         pages: Number.isInteger(pages) && pages > 0 && pages <= 100000 ? pages : undefined
     };
 }
 
-
-function authorKey(value) {
-    return (value ?? "").normalize("NFD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-}
-
-function biographyText(value) {
-    const text = value?.replace(/\s+/g, " ").trim();
-    return text && text.length <= 16384 ? text : null;
-}
 
 function authorAddress(value) {
     const path = value?.replace(/^https:\/\/www\.goodreads\.com(?=\/)/i, "").split(/[?#]/, 1)[0];
@@ -109,7 +80,7 @@ function authorAddress(value) {
 }
 
 async function extractBiography(host, input) {
-    const expected = authorKey(input.name);
+    const expected = bibliotheca.helpers.v1.authorKey(input.name);
     const candidates = new Map();
     const selector = ':is(.ContributorLinksList, .BookPageMetadataSection__contributor) ' +
         'a.ContributorLink[href*="/author/show/"]:not(:has(.ContributorLink__role:text-matches("illustrat", "i")))';
@@ -119,7 +90,7 @@ async function extractBiography(host, input) {
         const names = await host.text(selector + " .ContributorLink__name");
         const links = await host.attribute(selector + ":has(.ContributorLink__name)", "href");
         for (const [index, name] of names.entries()) {
-            if (authorKey(name) !== expected) continue;
+            if (bibliotheca.helpers.v1.authorKey(name) !== expected) continue;
             const profile = authorAddress(links[index]);
             if (profile && await host.authorEvidence(profile.url, input.name)) candidates.set(profile.id, { ...book, editionIndex, address: profile.url });
         }
@@ -129,9 +100,9 @@ async function extractBiography(host, input) {
     const [id, { address, ...proof }] = candidates.entries().next().value;
     if (authorAddress(await host.goto(address))?.id !== id) return null;
     const name = clean((await host.text("h1.authorName, h1[data-testid='name'], h1.AuthorPage__name"))[0]);
-    if (authorKey(name) !== expected) return null;
-    const biography = biographyText((await host.text(".aboutAuthorInfo span[id^='freeText']:not([id^='freeTextContainer'])"))[0]) ??
-        biographyText((await host.text("[data-testid='authorBiography'], .AuthorPage__biography, .aboutAuthorInfo"))[0]);
+    if (bibliotheca.helpers.v1.authorKey(name) !== expected) return null;
+    const biography = bibliotheca.helpers.v1.biographyText((await host.text(".aboutAuthorInfo span[id^='freeText']:not([id^='freeTextContainer'])"))[0]) ??
+        bibliotheca.helpers.v1.biographyText((await host.text("[data-testid='authorBiography'], .AuthorPage__biography, .aboutAuthorInfo"))[0]);
     return biography ? { ...proof, name, biography } : null;
 }
 

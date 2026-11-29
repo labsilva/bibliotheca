@@ -15,18 +15,6 @@ function name(value) {
     return text(value) ?? text(value?.name);
 }
 
-function normalizedIsbn(value) {
-    const isbn = String(value ?? "").replace(/[- ]/g, "").toUpperCase();
-    if (/^[0-9]{13}$/.test(isbn)) return isbn;
-    if (!/^[0-9]{9}[0-9X]$/.test(isbn)) return null;
-    const digits = isbn.slice(0, 9);
-    const check = (11 - [...digits].reduce((total, digit, index) => total + Number(digit) * (10 - index), 0) % 11) % 11;
-    if (isbn[9] !== (check === 10 ? "X" : String(check))) return null;
-    const prefix = "978" + digits;
-    const sum = [...prefix].reduce((total, digit, index) => total + Number(digit) * (index % 2 ? 3 : 1), 0);
-    return prefix + (10 - sum % 10) % 10;
-}
-
 function isProduct(url) {
     return /^https:\/\/www\.bertrand\.pt\/livro\/[^/?#]+\/\d+\/?(?:[?#]|$)/i.test(url);
 }
@@ -42,7 +30,7 @@ async function readProduct(host, isbn) {
         for (const item of records(data)) {
             const candidate = item.isbn ?? item.gtin13 ?? item.gtin;
             const title = text(item.name);
-            if (normalizedIsbn(candidate) !== isbn || !title) continue;
+            if (bibliotheca.helpers.v1.normalizeIsbn(candidate) !== isbn || !title) continue;
             const credits = Array.isArray(item.author) ? item.author : [item.author];
             const authors = credits.map(name).filter(Boolean);
             const date = text(item.datePublished);
@@ -53,7 +41,7 @@ async function readProduct(host, isbn) {
                     title,
                     authors,
                     publisher: name(item.publisher),
-                    publishedOn: /^\d{4}-\d{2}-\d{2}$/.test(date ?? "") ? date : undefined,
+                    publishedOn: bibliotheca.helpers.v1.parseDate(date),
                     synopsis: text(item.description),
                     language: text(item.inLanguage),
                     pages: Number.isSafeInteger(pages) && pages > 0 ? pages : undefined
@@ -108,28 +96,19 @@ async function extract(host, operation, input) {
 }
 
 
-function authorKey(value) {
-    return (value ?? "").normalize("NFD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-}
-
-function biographyText(value) {
-    const text = value?.replace(/\s+/g, " ").trim();
-    return text && text.length <= 16384 ? text : null;
-}
-
 function authorAddress(value) {
     const path = value?.replace(/^https:\/\/www\.bertrand\.pt(?=\/)/i, "").split(/[?#]/, 1)[0];
     return /^\/autor\/[^/]+\/\d+\/?$/.test(path) ? origin + path.replace(/\/$/, "") : null;
 }
 
 async function extractBiography(host, input) {
-    const expected = authorKey(input.name);
+    const expected = bibliotheca.helpers.v1.authorKey(input.name);
     const candidates = new Map();
     for (const [editionIndex, edition] of input.editions.entries()) {
         const product = edition.isbn && await findProduct(host, edition.isbn);
         if (!product) continue;
         for (const credit of product.credits) {
-            if (authorKey(name(credit)) !== expected) continue;
+            if (bibliotheca.helpers.v1.authorKey(name(credit)) !== expected) continue;
             const address = authorAddress(text(credit?.url));
             if (!address || !await host.authorEvidence(address, input.name)) continue;
             candidates.set(address.split("/").at(-1), {
@@ -145,8 +124,8 @@ async function extractBiography(host, input) {
         let data;
         try { data = JSON.parse(block); } catch { continue; }
         for (const person of records(data)) {
-            if (person["@type"] !== "Person" || authorKey(text(person.name)) !== expected) continue;
-            const biography = biographyText(text(person.description));
+            if (person["@type"] !== "Person" || bibliotheca.helpers.v1.authorKey(text(person.name)) !== expected) continue;
+            const biography = bibliotheca.helpers.v1.biographyText(text(person.description));
             const photoUrl = text(person.image) ?? text(person.image?.url);
             if (biography || photoUrl) return { ...proof, name: person.name, biography, photoUrl };
         }

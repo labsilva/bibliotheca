@@ -15,7 +15,9 @@ The backend inventories installed manifests at startup and loads only
 enabled packages. A missing or invalid enabled package fails startup
 with a configuration error. Capabilities and deployment priorities
 determine which adapters are registered for the package. Packages
-with an authenticated API use a backend-approved connector.
+with an authenticated API use a backend-approved connector. At startup, the
+backend parses each enabled script and checks for a top-level `extract`
+function without running the script or contacting the provider.
 
 ## Use the package registry
 
@@ -213,6 +215,30 @@ A matching result contains `isbn` and `title`. Optional fields include
 call `host.downloadImage` before returning the matching metadata. The
 backend tracks the source URL and the downloaded bytes.
 
+### Shared helpers
+
+The engine provides the frozen `bibliotheca.helpers.v1` namespace to every
+extractor, including scripts backed by API connectors. Call these synchronous
+functions directly. Packages do not need an import or an extra file.
+
+| Function | Result |
+| --- | --- |
+| `bibliotheca.helpers.v1.normalizeIsbn(value)` | Validated ISBN-13 from an ISBN-10 or ISBN-13, or `null`. Accepts spaces and hyphens. |
+| `bibliotheca.helpers.v1.toIsbn10(value)` | Verified ISBN-10 equivalent when a 978 ISBN has one, or `null`. |
+| `bibliotheca.helpers.v1.parseDate(value, format)` | A valid `YYYY-MM-DD` or `undefined`. Defaults to full ISO dates. Use `pt-PT` for day-first dates, Portuguese month names or partial ISO dates, and `en-US` for English month-first dates with a written month. Partial dates use the first day of the month and January when only a year is supplied. |
+| `bibliotheca.helpers.v1.authorKey(value)` | Normalized key for comparing author names. Use `host.authorEvidence` to verify an observed author link. |
+| `bibliotheca.helpers.v1.biographyText(value)` | Biography with whitespace normalized, or `null` if empty or over 16,384 characters. |
+
+The `v1` namespace pins helper behavior independently of the extractor manifest
+version. Add incompatible changes under a new namespace and keep `v1` available.
+The helpers perform no network or filesystem operations. The backend still
+validates the ISBN, date and author evidence before persistence.
+Deploy the API version that provides the helpers before installing a script
+that uses them. Subsequent package-only script updates still require only
+the usual API restart.
+
+### Browser actions
+
 - `await host.goto(url)` fetches an HTML document and returns its final URL
   or `null` for HTTP 404. Relative URLs resolve against the current document.
 - `await host.fill(selector, value)` fills a form field.
@@ -265,7 +291,8 @@ For the single-container deployment, use the `app` service and execute the
 command as the application user with `docker compose exec -T -u app -w /app app`.
 
 Use `extractors help` for the other operations. The command writes a JSON
-summary to stdout and diagnostics to stderr. Exit status 0 means a match, 1
+summary to stdout and diagnostics to stderr. The summary includes the SHA-256
+script revision and an upstream HTTP status when available. Exit status 0 means a match, 1
 means a failed check, 2 means invalid input or missing configuration, and 3
 means no match or an ambiguous author. Edition searches use the existing
 provider settings and secrets. Use the check before and after replacing a
@@ -273,16 +300,59 @@ script, then verify persistence by running the normal application flow.
 
 ## Diagnose an extraction
 
-The metadata and cover services log attempts and the provider that supplied
-each result. Set the `Bibliotheca.Backend.Extractors.ExtractorRuntime`
-logger to Debug to see evaluation timing and policy decisions, or Trace to
-include host operation names and response lengths. The logs omit page
-contents and credentials.
+The engine logs the provider, operation, SHA-256 script revision, elapsed
+time and outcome for each package attempt. Useful outcomes include
+`no_match`, `timeout`, `dns_failure`, `upstream_http`, `origin_blocked`,
+`invalid_result` and `memory_limit`. A script can handle a refused request and
+continue. Policy rejections are counted even when the extraction succeeds.
+The debug and trace logs provide browser and host-call detail.
+
+The `Bibliotheca.Extractors` .NET meter provides the following instruments.
+
+| Instrument | Measurement |
+| --- | --- |
+| `bibliotheca.extractor.attempts` | Attempts by provider, operation and outcome |
+| `bibliotheca.extractor.duration` | End-to-end attempt time in milliseconds |
+| `bibliotheca.extractor.browser.wait` | Time spent waiting for a browser slot |
+| `bibliotheca.extractor.browser.active` | Browser slots in use across the process |
+| `bibliotheca.extractor.network.rejected` | Origin policy rejections |
+
+Collect the meter with `dotnet-counters monitor --process-id <pid> --counters
+Bibliotheca.Extractors,System.Runtime` from a session with access to the running
+API process and its .NET diagnostics socket. The repository does not configure
+a metrics exporter. Metric tags exclude script revisions, URLs and search terms.
 
 The VM runs on a dedicated thread, while asynchronous browser operations
-run separately. This keeps the Jint allocation budget independent of
-HTML and network processing on the host. Up to four evaluations can run
-at once. Waiting for a slot counts toward the execution deadline.
+run separately. The Jint allocation budget covers the VM. Observe the API and
+Chromium separately to measure their total memory use. Up to four browser
+evaluations can run at once. Waiting for a slot counts toward the deadline.
+
+## Validate package-only operation on ARM64
+
+Use an isolated catalogue on the Raspberry Pi with `Extractors__UseBuiltInProviders=false`.
+Run `extractors check` for each configured provider before starting imports.
+Record the script revision and outcome. Run normal catalogue flows afterwards
+to validate persistence and observe load in the same API process.
+
+1. Import a known Bertrand edition with its Playwright cover, import an edition
+   selected from Wook search, and refresh an author with a known linked ISBN.
+   Exercise the enabled Goodreads, Amazon, ISBNdb and API providers using the
+   installation's configuration. Record provider challenges and missing
+   credentials separately from catalogue results.
+2. Observe `docker stats` throughout. In the split topology, record memory and
+   restarts for both the API and Playwright services. In the combined topology,
+   record the container total and inspect the API and Chromium processes.
+   Compare an idle baseline, sequential imports and overlapping catalogue
+   operations. Collect the extractor and .NET runtime meters if available.
+   Repeat a successful operation after a timeout and check whether browser
+   slots and memory return toward their idle levels.
+3. In the isolated deployment, record the current image ID with
+   `docker inspect --format '{{.Image}}' "$(docker compose ps -q api)"`.
+   Save the original script and replace only `extract.js` with a valid variant
+   that has a recognizable change in the diagnostic result or revision.
+   Restart the API, repeat the diagnostic, then restore the original script
+   and restart again. Verify the original revision and the same image ID.
+   Substitute `app` for `api` in the combined topology.
 
 The backend test suite exercises the manifest, redirect policy and result
 contract. Install the Chromium version that matches the backend Playwright

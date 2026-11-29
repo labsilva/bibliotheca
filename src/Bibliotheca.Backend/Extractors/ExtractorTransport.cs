@@ -26,7 +26,7 @@ internal sealed class ExtractorTransport
         for (var redirects = 0; redirects <= 5; redirects++)
         {
             if (!ExtractorDefinition.Allows(url, origins))
-                throw new InvalidDataException("Extractor requested an unapproved destination.");
+                throw new ExtractorOriginBlockedException("Extractor requested an unapproved destination.");
 
             using var request = new HttpRequestMessage(method, url);
             if (data is not null) request.Content = new ByteArrayContent(data);
@@ -47,7 +47,7 @@ internal sealed class ExtractorTransport
                 var next = new Uri(url, location);
                 // A fulfilled browser response keeps the initiating origin.
                 if (sameOriginRedirects && originalOrigin != next.GetLeftPart(UriPartial.Authority))
-                    throw new InvalidDataException("Extractor browser redirects must stay on the initiating origin.");
+                    throw new ExtractorOriginBlockedException("Extractor browser redirects must stay on the initiating origin.");
                 // The browser did not select cookies for the redirect target path.
                 headers = headers?.Where(header => header.Key is "accept" or "user-agent" or "content-type")
                     .ToDictionary();
@@ -101,7 +101,7 @@ internal sealed class ExtractorTransport
         var endpoint = context.DnsEndPoint;
         var addresses = await Dns.GetHostAddressesAsync(endpoint.Host, AddressFamily.InterNetwork, token);
         if (addresses.Length == 0 || addresses.Any(address => !IsPublicIPv4(address)))
-            throw new InvalidDataException("Extractor DNS resolution returned a prohibited address.");
+            throw new ExtractorOriginBlockedException("Extractor DNS resolution returned a prohibited address.");
 
         var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
         try

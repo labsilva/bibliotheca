@@ -1,3 +1,5 @@
+using Acornima;
+using Acornima.Ast;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -72,12 +74,28 @@ internal static class ExtractorCatalog
                 !optionalResources.Intersect(approvedResources, StringComparer.Ordinal).Any())
                 manifest = manifest with { Operations = manifest.Operations.Where(operation => operation != "cover").ToArray() };
 
-            definitions.Add(new(manifest, ReadFile(Path.Combine(directory, manifest.Entry), 131_072),
+            var script = ReadFile(Path.Combine(directory, manifest.Entry), 131_072);
+            ValidateScript(id, script);
+            definitions.Add(new(manifest, script,
                 provider.GetValue("Priority", id switch { "wook" => 5, "goodreads" => 10, "amazon" => 2, "isbndb" => 100, _ => 6 }),
                 provider.GetValue<int?>("CoverPriority") ?? (id switch { "wook" => 0, "goodreads" => 1, _ => (int?)null }),
                 provider.GetValue<bool>("AuthorBiographyEnabled")));
         }
         return definitions;
+    }
+
+    private static void ValidateScript(string id, string script)
+    {
+        try
+        {
+            var program = new Parser().ParseScript(script);
+            if (!program.Body.Any(statement => statement is FunctionDeclaration { Id.Name: "extract", Generator: false }))
+                throw new InvalidDataException($"Extractor '{id}' must declare an extract function.");
+        }
+        catch (ParseErrorException error)
+        {
+            throw new InvalidDataException($"Extractor '{id}' has invalid JavaScript at line {error.LineNumber}, column {error.Column}.");
+        }
     }
 
     private static string ReadFile(string path, int limit)

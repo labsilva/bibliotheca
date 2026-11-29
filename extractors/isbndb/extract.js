@@ -1,15 +1,3 @@
-function normalizedIsbn(value) {
-    const isbn = String(value ?? "").replace(/[- ]/g, "").toUpperCase();
-    if (/^[0-9]{13}$/.test(isbn)) return isbn;
-    if (!/^[0-9]{9}[0-9X]$/.test(isbn)) return null;
-    const digits = isbn.slice(0, 9);
-    const check = (11 - [...digits].reduce((total, digit, index) => total + Number(digit) * (10 - index), 0) % 11) % 11;
-    if (isbn[9] !== (check === 10 ? "X" : String(check))) return null;
-    const prefix = "978" + digits;
-    const sum = [...prefix].reduce((total, digit, index) => total + Number(digit) * (index % 2 ? 3 : 1), 0);
-    return prefix + (10 - sum % 10) % 10;
-}
-
 async function extract(host, operation, isbn) {
     if (operation !== "cover") return null;
     const url = "https://isbndb.com/book/" + isbn;
@@ -30,7 +18,7 @@ async function extract(host, operation, isbn) {
             // Other metadata blocks may still identify the edition.
         }
     }
-    if (!candidates.some(value => normalizedIsbn(value) === isbn)) return null;
+    if (!candidates.some(value => bibliotheca.helpers.v1.normalizeIsbn(value) === isbn)) return null;
 
     const title = (await host.text("h1"))[0]?.trim() ??
         (await host.attribute("meta[property='og:title']", "content"))[0]?.trim();

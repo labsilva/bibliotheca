@@ -482,10 +482,26 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var extractor = Assert.Single(provider.GetServices<IExternalEditionProvider>());
             Assert.Equal(GoogleBooksEditionProvider.ProviderId, extractor.Id);
             Assert.True(extractor.RequiresCredential);
+            var outcomes = new ConcurrentQueue<(string Operation, string Outcome)>();
+            using var listener = new MeterListener();
+            listener.InstrumentPublished = (instrument, meterListener) =>
+            {
+                if (instrument.Meter.Name == ExtractorTelemetry.MeterName && instrument.Name == "bibliotheca.extractor.attempts")
+                    meterListener.EnableMeasurementEvents(instrument);
+            };
+            listener.SetMeasurementEventCallback<long>((_, _, tags, _) =>
+            {
+                var values = tags.ToArray().ToDictionary(tag => tag.Key, tag => tag.Value as string);
+                if (values["provider"] == "googlebooks")
+                    outcomes.Enqueue((values["operation"]!, values["outcome"]!));
+            });
+            listener.Start();
+
             Assert.Empty(await extractor.SearchAsync("Matilda", "Roald Dahl", 5, "fixture-key", default));
             var resolved = await Assert.IsAssignableFrom<IExternalEditionResolver>(extractor)
                 .GetEditionAsync("volume_1", "fixture-key", default);
             Assert.Equal("volume_1", resolved?.ExternalId);
+            Assert.Equal([("editionSearch", "no_match"), ("editionResolve", "success")], outcomes.ToArray());
         }
         finally { directory.Delete(recursive: true); }
     }

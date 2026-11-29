@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Bibliotheca.Backend.Extractors;
 using Bibliotheca.Backend.Fetchers;
 using Bibliotheca.Backend.Options;
@@ -14,6 +15,47 @@ public class JavaScriptExtractorTests
     private const string Isbn = "9782047330081";
     private const string Origin = "https://www.bertrand.pt";
     private const string Product = Origin + "/livro/example/1";
+    private readonly ExtractorBrowserHarness browserHarness = new();
+
+    [Fact]
+    public async Task SharedHelpersValidateIsbnsAndCalendarDatesWithoutHostCalls()
+    {
+        string?[] isbns = ["0-8044-2957-x", "978 0804429573", "9780804429570", "1234567890128", "9791090636071", null];
+        var json = await JintExtractorExecutor.EvaluateAsync("""
+            async function extract(host, operation, isbns) {
+                const helpers = bibliotheca.helpers.v1;
+                return {
+                    frozen: [bibliotheca, bibliotheca.helpers, helpers].every(Object.isFrozen),
+                    normalized: isbns.map(helpers.normalizeIsbn),
+                    isbn10: isbns.map(helpers.toIsbn10),
+                    dates: [
+                        helpers.parseDate("2024-02-29"),
+                        helpers.parseDate("2023-02-29"),
+                        helpers.parseDate("29/02/2024", "pt-PT"),
+                        helpers.parseDate("7 de março de 2025", "pt-PT"),
+                        helpers.parseDate("2025-06", "pt-PT"),
+                        helpers.parseDate("April 30, 2000", "en-US"),
+                        helpers.parseDate("April 31, 2000", "en-US")
+                    ],
+                    author: helpers.authorKey("José Saramago"),
+                    biography: helpers.biographyText("A short   biography.")
+                };
+            }
+            """, "fixture", JsonSerializer.Serialize(isbns),
+            (_, _, _) => throw new InvalidOperationException("Shared helpers must not call the host."), default, structuredInput: true);
+
+        using var document = JsonDocument.Parse(json);
+        var result = document.RootElement;
+        Assert.True(result.GetProperty("frozen").GetBoolean());
+        var normalized = isbns.Select(EditionIsbn.Normalize).ToArray();
+        Assert.Equal(normalized, result.GetProperty("normalized").Deserialize<string?[]>());
+        Assert.Equal(normalized.Select(isbn => isbn is null ? null : EditionIsbn.CatalogueVariants(isbn).Skip(1).SingleOrDefault()),
+            result.GetProperty("isbn10").Deserialize<string?[]>());
+        string?[] dates = ["2024-02-29", null, "2024-02-29", "2025-03-07", "2025-06-01", "2000-04-30", null];
+        Assert.Equal(dates, result.GetProperty("dates").Deserialize<string?[]>());
+        Assert.Equal("josesaramago", result.GetProperty("author").GetString());
+        Assert.Equal("A short biography.", result.GetProperty("biography").GetString());
+    }
 
     [Theory]
     [InlineData("""{"isbn":"9789722536486","title":"Wrong edition"}""")]
@@ -37,7 +79,7 @@ public class JavaScriptExtractorTests
             Headers = { Location = new Uri("https://other.example/forbidden") }
         });
         using var client = new HttpClient(handler);
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
+        await Assert.ThrowsAsync<ExtractorOriginBlockedException>(() =>
             ExtractorTransport.SendAsync(client, new(Product), [Origin], 4_096, HttpMethod.Get, null, null, default));
         Assert.Equal([Product], handler.Requests);
     }
@@ -87,13 +129,21 @@ public class JavaScriptExtractorTests
                 ["Providers:bertrand:ResourceOrigins:0"] = Origin,
                 ["Providers:bertrand:ResourceOrigins:1"] = "https://img.bertrand.pt"
             };
-            File.WriteAllText(script, "first");
+            const string firstScript = "async function extract() { return null; }";
+            const string secondScript = "async function extract() { return 'updated'; }";
+            File.WriteAllText(script, firstScript);
             var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
             var first = Assert.Single(ExtractorCatalog.Load(config, root.FullName));
-            File.WriteAllText(script, "second");
+            File.WriteAllText(script, secondScript);
             var second = Assert.Single(ExtractorCatalog.Load(config, root.FullName));
-            Assert.Equal("first", first.Script);
-            Assert.Equal("second", second.Script);
+            Assert.Equal(firstScript, first.Script);
+            Assert.Equal(secondScript, second.Script);
+            Assert.NotEqual(first.ScriptRevision, second.ScriptRevision);
+            File.WriteAllText(script, "async function extract(");
+            Assert.Contains("invalid JavaScript", Assert.Throws<InvalidDataException>(() => ExtractorCatalog.Load(config, root.FullName)).Message);
+            File.WriteAllText(script, "async function different() {}");
+            Assert.Contains("declare an extract function", Assert.Throws<InvalidDataException>(() => ExtractorCatalog.Load(config, root.FullName)).Message);
+            File.WriteAllText(script, secondScript);
             config["Providers:bertrand:ResourceOrigins:0"] = "https://other.example";
             Assert.Throws<InvalidDataException>(() => ExtractorCatalog.Load(config, root.FullName));
         }
@@ -141,7 +191,7 @@ public class JavaScriptExtractorTests
             [Origin], [Origin]), script, 6);
         var requests = new List<string>();
         var redirectCover = false;
-        var runtime = new ExtractorRuntime(Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions()), new FixtureClientFactory(request =>
+        var runtime = browserHarness.CreateRuntime(request =>
         {
             var url = request.RequestUri!.AbsoluteUri;
             requests.Add(url);
@@ -161,7 +211,7 @@ public class JavaScriptExtractorTests
             {
                 Content = new ByteArrayContent(coverBytes) { Headers = { ContentType = new("image/png") } }
             };
-        }));
+        });
         var fetcher = new JavaScriptExtractorFetcher(definition, runtime);
 
         var book = await fetcher.FetchBookAsync(Isbn, default);
@@ -227,71 +277,70 @@ public class JavaScriptExtractorTests
             var profile = origin + profilePath;
             var mode = "match";
             var requests = new System.Collections.Concurrent.ConcurrentQueue<string>();
-            var runtime = new ExtractorRuntime(Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions()),
-                new FixtureClientFactory(request =>
+            var runtime = browserHarness.CreateRuntime(request =>
+            {
+                var url = request.RequestUri!.AbsoluteUri;
+                requests.Enqueue(url);
+                if (request.RequestUri.AbsolutePath is "/pesquisa" or "/search" ||
+                    request.RequestUri.AbsolutePath.StartsWith("/pesquisa/", StringComparison.Ordinal))
+                    return new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(product) } };
+                if (url == profile)
                 {
-                    var url = request.RequestUri!.AbsoluteUri;
-                    requests.Enqueue(url);
-                    if (request.RequestUri.AbsolutePath is "/pesquisa" or "/search" ||
-                        request.RequestUri.AbsolutePath.StartsWith("/pesquisa/", StringComparison.Ordinal))
-                        return new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(product) } };
-                    if (url == profile)
-                    {
-                        if (mode == "redirect")
-                            return new(HttpStatusCode.Redirect) { Headers = { Location = new Uri("https://blocked.example/author") } };
-                        var profileName = mode == "different-name" ? "Different Person" : "Jane Doe";
-                        return id switch
-                        {
-                            "wook" => Html($$"""
-                                <main itemtype="https://schema.org/Person">
-                                  <h1 itemprop="name">{{profileName}}</h1>
-                                  <div itemprop="description"><p class="bio-text">A biography.</p></div>
-                                </main>
-                                """),
-                            "bertrand" => Html($$"""
-                                <script type="application/ld+json">
-                                  {"@type":"Person","name":"{{profileName}}","description":"A <b>biography</b>."}
-                                </script>
-                                """),
-                            _ => Html($$"""
-                                <h1 class="authorName">{{profileName}}</h1><div class="aboutAuthorInfo">A biography.</div>
-                                """)
-                        };
-                    }
-                    if (url != product) throw new InvalidOperationException("Unexpected author fixture request.");
-                    var isbn = mode == "wrong-isbn" ? "9789895870714" : Isbn;
-                    var ambiguous = mode == "ambiguous";
-                    var extraCredit = ambiguous
-                        ? "," + System.Text.Json.JsonSerializer.Serialize(new { name = "Jane Doe", url = otherPath })
-                        : "";
+                    if (mode == "redirect")
+                        return new(HttpStatusCode.Redirect) { Headers = { Location = new Uri("https://blocked.example/author") } };
+                    var profileName = mode == "different-name" ? "Different Person" : "Jane Doe";
                     return id switch
                     {
                         "wook" => Html($$"""
-                            <table><caption><p class="authors">
-                              <a href="#author-12">Jane Doe</a>
-                              {{(ambiguous ? "<a href='#author-13'>Jane Doe</a>" : "")}}
-                            </p></caption><tr><td>ISBN:</td><td>{{isbn}}</td></tr></table>
-                            <a href="{{profilePath}}">Profile</a><a href="{{otherPath}}">Other profile</a>
+                            <main itemtype="https://schema.org/Person">
+                              <h1 itemprop="name">{{profileName}}</h1>
+                              <div itemprop="description"><p class="bio-text">A biography.</p></div>
+                            </main>
                             """),
                         "bertrand" => Html($$"""
-                            <script type="application/ld+json">{
-                              "isbn":"{{isbn}}","name":"Example","author":[{"name":"Jane Doe","url":"{{profilePath}}"}
-                              {{extraCredit}}]
-                            }</script>
+                            <script type="application/ld+json">
+                              {"@type":"Person","name":"{{profileName}}","description":"A <b>biography</b>."}
+                            </script>
                             """),
                         _ => Html($$"""
-                            <div class="ContributorLinksList">
-                              <a class="ContributorLink" href="{{profilePath}}"><span class="ContributorLink__name">Jane Doe</span></a>
-                              {{(ambiguous ? "<a class='ContributorLink' href='" + otherPath + "'><span class='ContributorLink__name'>Jane Doe</span></a>" : "")}}
-                            </div>
-                            <button aria-label="Book details and editions">Details</button>
-                            <script>
-                            document.querySelector('button').onclick = () => document.body.insertAdjacentHTML(
-                              'beforeend', '<div class="EditionDetails"><dl class="DescListItem"><dt>ISBN</dt><dd>{{isbn}}</dd></dl></div>');
-                            </script>
+                            <h1 class="authorName">{{profileName}}</h1><div class="aboutAuthorInfo">A biography.</div>
                             """)
                     };
-                }));
+                }
+                if (url != product) throw new InvalidOperationException("Unexpected author fixture request.");
+                var isbn = mode == "wrong-isbn" ? "9789895870714" : Isbn;
+                var ambiguous = mode == "ambiguous";
+                var extraCredit = ambiguous
+                    ? "," + System.Text.Json.JsonSerializer.Serialize(new { name = "Jane Doe", url = otherPath })
+                    : "";
+                return id switch
+                {
+                    "wook" => Html($$"""
+                        <table><caption><p class="authors">
+                          <a href="#author-12">Jane Doe</a>
+                          {{(ambiguous ? "<a href='#author-13'>Jane Doe</a>" : "")}}
+                        </p></caption><tr><td>ISBN:</td><td>{{isbn}}</td></tr></table>
+                        <a href="{{profilePath}}">Profile</a><a href="{{otherPath}}">Other profile</a>
+                        """),
+                    "bertrand" => Html($$"""
+                        <script type="application/ld+json">{
+                          "isbn":"{{isbn}}","name":"Example","author":[{"name":"Jane Doe","url":"{{profilePath}}"}
+                          {{extraCredit}}]
+                        }</script>
+                        """),
+                    _ => Html($$"""
+                        <div class="ContributorLinksList">
+                          <a class="ContributorLink" href="{{profilePath}}"><span class="ContributorLink__name">Jane Doe</span></a>
+                          {{(ambiguous ? "<a class='ContributorLink' href='" + otherPath + "'><span class='ContributorLink__name'>Jane Doe</span></a>" : "")}}
+                        </div>
+                        <button aria-label="Book details and editions">Details</button>
+                        <script>
+                        document.querySelector('button').onclick = () => document.body.insertAdjacentHTML(
+                          'beforeend', '<div class="EditionDetails"><dl class="DescListItem"><dt>ISBN</dt><dd>{{isbn}}</dd></dl></div>');
+                        </script>
+                        """)
+                };
+            });
             var folder = id == "bertrand" ? Path.Combine(AppContext.BaseDirectory, "extractor-fixture") :
                 Path.Combine(AppContext.BaseDirectory, "provider-fixtures", id);
             var script = await File.ReadAllTextAsync(Path.Combine(folder, "extract.js"));
@@ -322,7 +371,7 @@ public class JavaScriptExtractorTests
 
             requests.Clear();
             mode = "redirect";
-            await Assert.ThrowsAsync<Jint.Runtime.PromiseRejectedException>(() => lookup.FindAsync("Jane Doe", editions, default));
+            await Assert.ThrowsAsync<ExtractorOriginBlockedException>(() => lookup.FindAsync("Jane Doe", editions, default));
             Assert.DoesNotContain(requests, url => url.Contains("blocked.example", StringComparison.Ordinal));
         }
     }
@@ -335,7 +384,6 @@ public class JavaScriptExtractorTests
         const string amazonCdn = "https://m.media-amazon.com";
         const string isbndb = "https://isbndb.com";
         const string isbndbCdn = "https://images.isbndb.com";
-        var options = Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions());
         var bytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=");
         foreach (var (id, origin, cdn, pagePath) in new[]
         {
@@ -347,7 +395,7 @@ public class JavaScriptExtractorTests
             var image = cdn + "/cover.png";
             var matches = true;
             var requests = new List<string>();
-            var runtime = new ExtractorRuntime(options, new FixtureClientFactory(request =>
+            var runtime = browserHarness.CreateRuntime(request =>
             {
                 var url = request.RequestUri!.AbsoluteUri;
                 requests.Add(url);
@@ -370,7 +418,7 @@ public class JavaScriptExtractorTests
                         <h1>Matilda</h1><span itemprop="isbn">{{(matches ? isbn : "9789895870714")}}</span>
                         <div class="artwork"><object data="{{image}}"></object></div>
                         """);
-            }));
+            });
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Directory"] = Path.Combine(AppContext.BaseDirectory, "provider-fixtures"),
@@ -431,14 +479,13 @@ public class JavaScriptExtractorTests
             <div class="BookPageMetadataSection__description">Synopsis</div>
             """;
         var expectedHtml = description + details + structured;
-        var options = Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions());
         var existing = new GoodReadsBookFetcher(Microsoft.Extensions.Options.Options.Create(new FetcherOptions()),
-            options, NullLogger<GoodReadsBookFetcher>.Instance).ParseResponse(product, ref expectedHtml);
+            ExtractorBrowserHarness.BrowserOptions, NullLogger<GoodReadsBookFetcher>.Instance).ParseResponse(product, ref expectedHtml);
         var script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "provider-fixtures", "goodreads", "extract.js"));
         var definition = new ExtractorDefinition(new("goodreads", 1, "extract.js", ["metadata", "cover"], [origin], [origin, "https://i.gr-assets.com"]), script, 10);
         var correctEdition = true;
         var requests = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        var runtime = new ExtractorRuntime(options, new FixtureClientFactory(request =>
+        var runtime = browserHarness.CreateRuntime(request =>
         {
             var url = request.RequestUri!.AbsoluteUri;
             requests.Enqueue(url);
@@ -459,7 +506,7 @@ public class JavaScriptExtractorTests
                     + ");});</script>"),
                 _ => throw new InvalidOperationException("Unexpected Goodreads request.")
             };
-        }));
+        });
         var fetcher = new JavaScriptExtractorFetcher(definition, runtime);
         var actual = await fetcher.FetchBookAsync(Isbn, default);
         Assert.True(actual.Success);
@@ -485,11 +532,11 @@ public class JavaScriptExtractorTests
     public async Task ExplicitFallbackHandlesHttpFailureButKeepsAValidNoMatch()
     {
         var status = HttpStatusCode.ServiceUnavailable;
-        var runtime = new ExtractorRuntime(Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions()),
-            new FixtureClientFactory(_ => new HttpResponseMessage(status) { Content = new StringContent("") }));
+        var runtime = browserHarness.CreateRuntime(_ => new HttpResponseMessage(status) { Content = new StringContent("") });
         var definition = new ExtractorDefinition(new("fixture", 1, "extract.js", ["metadata"], [Origin], [Origin]), """
             async function extract(host) {
-                await host.goto("https://www.bertrand.pt/");
+                if (await host.goto("https://www.bertrand.pt/") !== null)
+                    throw new Error("The error response should not be a result page.");
                 return null;
             }
             """, 6);
@@ -508,31 +555,30 @@ public class JavaScriptExtractorTests
         const string product = Origin + "/library/book";
         const string scriptUrl = Origin + "/library/details.js";
         var requests = new System.Collections.Concurrent.ConcurrentQueue<string>();
-        var runtime = new ExtractorRuntime(Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions()),
-            new FixtureClientFactory(request =>
+        var runtime = browserHarness.CreateRuntime(request =>
+        {
+            var url = request.RequestUri!.AbsoluteUri;
+            requests.Enqueue(url);
+            if (url == original)
+                return new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(product) } };
+            if (url == product)
             {
-                var url = request.RequestUri!.AbsoluteUri;
-                requests.Enqueue(url);
-                if (url == original)
-                    return new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(product) } };
-                if (url == product)
+                var response = Html("<script src='details.js'></script>");
+                response.Headers.TryAddWithoutValidation("Set-Cookie", "fixture=confirmed; Path=/library; Secure; HttpOnly");
+                return response;
+            }
+            if (url == scriptUrl)
+            {
+                Assert.Equal(product, request.Headers.Referrer?.AbsoluteUri);
+                Assert.Contains("fixture=confirmed", request.Headers.GetValues("Cookie"));
+                return new(HttpStatusCode.OK)
                 {
-                    var response = Html("<script src='details.js'></script>");
-                    response.Headers.TryAddWithoutValidation("Set-Cookie", "fixture=confirmed; Path=/library; Secure; HttpOnly");
-                    return response;
-                }
-                if (url == scriptUrl)
-                {
-                    Assert.Equal(product, request.Headers.Referrer?.AbsoluteUri);
-                    Assert.Contains("fixture=confirmed", request.Headers.GetValues("Cookie"));
-                    return new(HttpStatusCode.OK)
-                    {
-                        Content = new StringContent("document.addEventListener('DOMContentLoaded', () => "
-                            + "document.body.innerHTML = '<h1>Example title</h1>');", System.Text.Encoding.UTF8, "text/javascript")
-                    };
-                }
-                throw new InvalidOperationException("Unexpected canonical-navigation request.");
-            }));
+                    Content = new StringContent("document.addEventListener('DOMContentLoaded', () => "
+                        + "document.body.innerHTML = '<h1>Example title</h1>');", System.Text.Encoding.UTF8, "text/javascript")
+                };
+            }
+            throw new InvalidOperationException("Unexpected canonical-navigation request.");
+        });
         var definition = new ExtractorDefinition(new("fixture", 1, "extract.js", ["metadata"], [Origin], [Origin]), """
             async function extract(host, operation, isbn) {
                 await host.goto("https://www.bertrand.pt/search");
@@ -560,17 +606,16 @@ public class JavaScriptExtractorTests
         var script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "provider-fixtures", "wook", "extract.js"));
         var definition = new ExtractorDefinition(new("wook", 1, "extract.js",
             ["editionSearch", "editionResolve"], [origin], [origin]), script, 5);
-        var runtime = new ExtractorRuntime(Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions()),
-            new FixtureClientFactory(request => request.RequestUri!.AbsoluteUri switch
-            {
-                search => Html("""
-                    <main id="search-results"><article><h2><a href="/livro/original/123">Fixture edition</a></h2>
-                    <span class="author">Jane Doe</span><span class="publisher">Publisher</span></article></main>
-                    """),
-                origin + "/" + externalId => new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(canonical) } },
-                canonical => Html(html),
-                _ => throw new InvalidOperationException("Unexpected Wook edition request.")
-            }));
+        var runtime = browserHarness.CreateRuntime(request => request.RequestUri!.AbsoluteUri switch
+        {
+            search => Html("""
+                <main id="search-results"><article><h2><a href="/livro/original/123">Fixture edition</a></h2>
+                <span class="author">Jane Doe</span><span class="publisher">Publisher</span></article></main>
+                """),
+            origin + "/" + externalId => new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(canonical) } },
+            canonical => Html(html),
+            _ => throw new InvalidOperationException("Unexpected Wook edition request.")
+        });
         var provider = new JavaScriptEditionProvider(definition, runtime, null, false);
 
         var found = Assert.Single(await provider.SearchAsync("Fixture", "Jane Doe", 1, null, default));
@@ -618,22 +663,21 @@ public class JavaScriptExtractorTests
         var definition = new ExtractorDefinition(new("bertrand", 1, "extract.js", ["cover"], [Origin], [Origin, cdn]), script, 6);
         var bytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=");
         var requests = new List<string>();
-        var runtime = new ExtractorRuntime(Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions()),
-            new FixtureClientFactory(request =>
+        var runtime = browserHarness.CreateRuntime(request =>
+        {
+            var url = request.RequestUri!.AbsoluteUri;
+            requests.Add(url);
+            return url switch
             {
-                var url = request.RequestUri!.AbsoluteUri;
-                requests.Add(url);
-                return url switch
+                search => new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(Product) } },
+                Product => Html(html),
+                image when request.Headers.Referrer?.AbsoluteUri == Product => new(HttpStatusCode.OK)
                 {
-                    search => new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(Product) } },
-                    Product => Html(html),
-                    image when request.Headers.Referrer?.AbsoluteUri == Product => new(HttpStatusCode.OK)
-                    {
-                        Content = new ByteArrayContent(bytes) { Headers = { ContentType = new("image/png") } }
-                    },
-                    _ => throw new InvalidOperationException("Unexpected Bertrand CDN request.")
-                };
-            }));
+                    Content = new ByteArrayContent(bytes) { Headers = { ContentType = new("image/png") } }
+                },
+                _ => throw new InvalidOperationException("Unexpected Bertrand CDN request.")
+            };
+        });
         var cover = await new JavaScriptExtractorFetcher(definition, runtime).FetchCoverAsync(Isbn, default);
         Assert.True(cover.Success);
         Assert.Equal(image, cover.Url);
@@ -668,7 +712,7 @@ public class JavaScriptExtractorTests
         var requests = new List<string>();
         var direct = false;
         var redirectCover = false;
-        var factory = new FixtureClientFactory(request =>
+        var runtime = browserHarness.CreateRuntime(request =>
         {
             var url = request.RequestUri!.AbsoluteUri;
             requests.Add(url);
@@ -695,7 +739,6 @@ public class JavaScriptExtractorTests
                 _ => throw new InvalidOperationException("Unexpected fixture request")
             };
         });
-        var runtime = new ExtractorRuntime(Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions()), factory);
         var fetcher = new JavaScriptExtractorFetcher(definition, runtime);
         var book = await fetcher.FetchBookAsync(isbn, default);
         Assert.True(book.Success);
@@ -731,9 +774,6 @@ public class JavaScriptExtractorTests
     [ExtractorBrowserFact]
     public async Task BrowserSubmitsSearchAndBlocksUnapprovedRequestsBeforeContact()
     {
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         const string search = Origin + "/search";
         const string query = Origin + "/results?isbn=" + Isbn;
         const string resourceOrigin = "https://assets.example";
@@ -779,7 +819,7 @@ public class JavaScriptExtractorTests
             }
             """, 6);
 
-        var result = await ExtractorRuntime.RunInBrowserAsync(browser, client, definition, "metadata", Isbn, deadline.Token);
+        var result = await browserHarness.ExtractBookAsync(client, definition, Isbn);
 
         Assert.Equal("Example", result!.ToBook().Title);
         Assert.Equal(Product, result.Source.AbsoluteUri);
@@ -791,9 +831,6 @@ public class JavaScriptExtractorTests
     {
         const string wook = "https://wook.pt";
         const string search = wook + "/search";
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         using var handler = new FixtureHandler((string url) => url == search
             ? Html("""<a href="https://google.pt/">Google</a>""")
             : throw new InvalidOperationException("Unexpected fixture request"));
@@ -811,7 +848,7 @@ public class JavaScriptExtractorTests
             }
             """, 6);
 
-        var result = await ExtractorRuntime.RunInBrowserAsync(browser, client, definition, "metadata", Isbn, deadline.Token);
+        var result = await browserHarness.ExtractBookAsync(client, definition, Isbn);
 
         Assert.Null(result);
         Assert.Equal([search], handler.Requests);
@@ -820,8 +857,6 @@ public class JavaScriptExtractorTests
     [ExtractorBrowserFact]
     public async Task BrowserContextClosesWhenExecutionIsCancelled()
     {
-        using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync();
         using var deadline = new CancellationTokenSource();
         var documentRequested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var signal = new FixtureHandler((string _) =>
@@ -837,18 +872,21 @@ public class JavaScriptExtractorTests
                 await new Promise(() => {});
             }
             """, 6);
-        var run = ExtractorRuntime.RunInBrowserAsync(browser, fixtureClient, definition, "metadata", Isbn, deadline.Token);
-        try
+        await browserHarness.RunAsync(async browser =>
         {
-            await documentRequested.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            Assert.Single(browser.Contexts);
-        }
-        finally
-        {
-            await deadline.CancelAsync();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run.WaitAsync(TimeSpan.FromSeconds(5)));
-        }
-        Assert.Empty(browser.Contexts);
+            var run = ExtractorRuntime.RunInBrowserAsync(browser, fixtureClient, definition, "metadata", Isbn, deadline.Token);
+            try
+            {
+                await documentRequested.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                Assert.Single(browser.Contexts);
+            }
+            finally
+            {
+                await deadline.CancelAsync();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run.WaitAsync(TimeSpan.FromSeconds(5)));
+            }
+            Assert.Empty(browser.Contexts);
+        });
     }
 
     private static HttpResponseMessage Html(string html) => new(HttpStatusCode.OK)
@@ -896,6 +934,31 @@ public class JavaScriptExtractorTests
             Requests.Add(url);
             return Task.FromResult(response(request));
         }
+    }
+
+    private sealed class ExtractorBrowserHarness() : PlaywrightFetcher(BrowserOptions)
+    {
+        public static Microsoft.Extensions.Options.IOptions<PlaywrightOptions> BrowserOptions { get; } =
+            Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions
+            {
+                Headless = Environment.GetEnvironmentVariable("Playwright__Headless") is not { } value || bool.Parse(value)
+            });
+
+        public ExtractorRuntime CreateRuntime(Func<HttpRequestMessage, HttpResponseMessage> response) =>
+            new(BrowserOptions, new FixtureClientFactory(response));
+
+        public Task<ExtractorResult?> ExtractBookAsync(HttpClient client, ExtractorDefinition definition, string isbn) =>
+            WithBrowserAsync(async browser =>
+            {
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                return await ExtractorRuntime.RunInBrowserAsync(browser, client, definition, "metadata", isbn, deadline.Token);
+            }, CancellationToken.None);
+
+        public Task RunAsync(Func<IBrowser, Task> test) => WithBrowserAsync(async browser =>
+        {
+            await test(browser);
+            return true;
+        }, CancellationToken.None);
     }
 
     private sealed class FixtureClientFactory(Func<HttpRequestMessage, HttpResponseMessage> response) : IHttpClientFactory

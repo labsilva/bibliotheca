@@ -1,15 +1,3 @@
-function normalizedIsbn(value) {
-    const isbn = String(value ?? "").replace(/[- ]/g, "").toUpperCase();
-    if (/^[0-9]{13}$/.test(isbn)) return isbn;
-    if (!/^[0-9]{9}[0-9X]$/.test(isbn)) return null;
-    const digits = isbn.slice(0, 9);
-    const check = (11 - [...digits].reduce((total, digit, index) => total + Number(digit) * (10 - index), 0) % 11) % 11;
-    if (isbn[9] !== (check === 10 ? "X" : String(check))) return null;
-    const prefix = "978" + digits;
-    const sum = [...prefix].reduce((total, digit, index) => total + Number(digit) * (index % 2 ? 3 : 1), 0);
-    return prefix + (10 - sum % 10) % 10;
-}
-
 const origin = "https://www.wook.pt";
 const productPath = /^\/(?:en\/)?(?:livro|ebook|audiolivro)\/[a-zA-Z0-9][a-zA-Z0-9._~-]{0,159}\/[0-9]{1,12}\/?$/;
 
@@ -20,19 +8,6 @@ function productAddress(value) {
 
 function clean(value) {
     return value?.replace(/\\n/g, "").replace(/\s+/g, " ").trim() || undefined;
-}
-
-function publicationDate(value) {
-    if (/^\d{4}-\d{2}-\d{2}$/.test(value ?? "")) return value;
-    const numeric = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value ?? "");
-    if (numeric) return numeric[3] + "-" + numeric[2] + "-" + numeric[1];
-    if (/^\d{4}(?:-\d{2})?$/.test(value ?? "")) return value + (value.length === 4 ? "-01-01" : "-01");
-    const months = ["janeiro", "fevereiro", "março", "abril", "maio", "junho",
-        "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"];
-    const match = /^(?:(\d{1,2}) )?([a-zç]+) (\d{4})$/.exec(value?.toLowerCase().replace(/ de /g, " ") ?? "");
-    if (!match) return undefined;
-    const month = months.indexOf(match[2] === "marco" ? "março" : match[2]) + 1;
-    return month ? match[3] + "-" + String(month).padStart(2, "0") + "-" + (match[1] ?? "1").padStart(2, "0") : undefined;
 }
 
 async function readProduct(host, isbn) {
@@ -51,7 +26,7 @@ async function readProduct(host, isbn) {
         await firstAttribute("[itemprop='" + name + "']", attribute) ?? await firstText("[itemprop='" + name + "']");
     const actual = fields.get("isbn") ?? await firstAttribute("meta[property='book:isbn']", "content") ?? await property("isbn");
     const title = await firstText("caption p.font-medium, caption [itemprop='name']") ?? await firstText("h1");
-    if ((isbn && normalizedIsbn(actual) !== isbn) || !title) return null;
+    if ((isbn && bibliotheca.helpers.v1.normalizeIsbn(actual) !== isbn) || !title) return null;
 
     const byline = ".authors, .author, .product-author, [itemprop='author'], [class*='product-author']";
     const excluded = ":not(:is(.illustrator, [itemprop='illustrator'], [data-role='illustrator' i], .illustrator *, [itemprop='illustrator'] *, [data-role='illustrator' i] *))";
@@ -82,8 +57,8 @@ async function readProduct(host, isbn) {
             isbn: actual, title, authors, hasStructuredAuthors: structured,
             subtitle: await firstText("caption .subtitle, .product-subtitle"),
             publisher: fields.get("editor") ?? fields.get("editora") ?? await property("publisher"),
-            publishedOn: publicationDate(fields.get("data de lançamento") ?? fields.get("lançamento") ??
-                await firstAttribute("[itemprop='datePublished']", "datetime") ?? await property("datePublished")),
+            publishedOn: bibliotheca.helpers.v1.parseDate(fields.get("data de lançamento") ?? fields.get("lançamento") ??
+                await firstAttribute("[itemprop='datePublished']", "datetime") ?? await property("datePublished"), "pt-PT"),
             synopsis: await firstText("#synopsis-toggle-collapse") ?? await property("description"),
             language: fields.get("idioma") ?? fields.get("língua") ?? await property("inLanguage"),
             pages: Number.isInteger(pages) && pages > 0 && pages <= 100000 ? pages : undefined,
@@ -129,15 +104,6 @@ async function findProduct(host, isbn, read) {
 }
 
 
-function authorKey(value) {
-    return (value ?? "").normalize("NFD").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
-}
-
-function biographyText(value) {
-    const text = value?.replace(/\s+/g, " ").trim();
-    return text && text.length <= 16384 ? text : null;
-}
-
 function authorAddress(value) {
     const path = value?.replace(/^https:\/\/www\.wook\.pt(?=\/)/i, "").split(/[?#]/, 1)[0];
     const match = /^(\/autor\/[^/]+\/(\d+))(?:\/\d+)?\/?$/.exec(path ?? "");
@@ -145,7 +111,7 @@ function authorAddress(value) {
 }
 
 async function extractBiography(host, input) {
-    const expected = authorKey(input.name);
+    const expected = bibliotheca.helpers.v1.authorKey(input.name);
     const candidates = new Map();
     for (const [editionIndex, edition] of input.editions.entries()) {
         const read = async editionUrl => {
@@ -155,7 +121,7 @@ async function extractBiography(host, input) {
                 const observed = (await host.text(table))[0]?.trim() ??
                     (await host.attribute("[itemprop='isbn'], meta[property='book:isbn']", "content"))[0]?.trim() ??
                     (await host.text("[itemprop='isbn']"))[0]?.trim();
-                if (normalizedIsbn(observed) !== isbn) return null;
+                if (bibliotheca.helpers.v1.normalizeIsbn(observed) !== isbn) return null;
             }
 
             const selector = "table caption :is(.author, .authors) a[href^='#author-']";
@@ -164,7 +130,7 @@ async function extractBiography(host, input) {
             const links = (await host.attribute("a[href*='/autor/']", "href")).map(authorAddress).filter(Boolean);
             let matched = false;
             for (const [index, name] of names.entries()) {
-                if (authorKey(name) !== expected) continue;
+                if (bibliotheca.helpers.v1.authorKey(name) !== expected) continue;
                 const id = /^#author-(\d+)$/.exec(anchors[index] ?? "")?.[1];
                 if (!id) continue;
                 const profiles = new Set(links.filter(link => link.id === id).map(link => link.url));
@@ -192,8 +158,8 @@ async function extractBiography(host, input) {
     if (authorAddress(await host.goto(address))?.id !== id) return null;
     const person = '[itemtype="https://schema.org/Person"]';
     const name = (await host.text(person + " h1[itemprop='name']"))[0]?.trim();
-    if (authorKey(name) !== expected) return null;
-    const biography = biographyText((await host.text(person + " [itemprop='description'] .bio-text"))[0]);
+    if (bibliotheca.helpers.v1.authorKey(name) !== expected) return null;
+    const biography = bibliotheca.helpers.v1.biographyText((await host.text(person + " [itemprop='description'] .bio-text"))[0]);
     const photoUrl = (await host.attribute(person + " img[itemprop='image']", "src"))[0]?.trim() || undefined;
     return biography || photoUrl ? { ...proof, name, biography, photoUrl } : null;
 }
@@ -208,11 +174,11 @@ function coverAddress(value) {
     return value?.startsWith("https://") ? value : undefined;
 }
 
-function asEdition(product, url, externalId = productAddress(url).slice(origin.length + 1)) {
+function asEdition(host, product, url, externalId = productAddress(url).slice(origin.length + 1)) {
     const data = product.metadata;
     return {
         externalId, sourceUrl: url, title: data.title, author: data.authors.length ? data.authors.join(", ") : undefined,
-        isbn: normalizedIsbn(data.isbn), language: data.language, publisher: data.publisher,
+        isbn: bibliotheca.helpers.v1.normalizeIsbn(data.isbn), language: data.language, publisher: data.publisher,
         year: data.publishedOn ? Number(data.publishedOn.slice(0, 4)) : undefined,
         coverUrl: coverAddress(product.image), format: product.format ?? editionFormat(productAddress(url)),
         details: { subtitle: data.subtitle, authors: data.authors, publishedOn: data.publishedOn,
@@ -228,7 +194,7 @@ async function extractEditions(host, operation, input) {
         const url = await host.goto(expected);
         if (productAddress(url)?.split("/").at(-1) !== expected.split("/").at(-1)) return [];
         const product = await readProduct(host);
-        return product ? [asEdition(product, url, input.externalId)] : [];
+        return product ? [asEdition(host, product, url, input.externalId)] : [];
     }
 
     const keyword = [input.title, input.author].filter(Boolean).join(" ");
@@ -236,7 +202,7 @@ async function extractEditions(host, operation, input) {
     if (!url) return [];
     if (productAddress(url)) {
         const product = await readProduct(host);
-        return product ? [asEdition(product, url)] : [];
+        return product ? [asEdition(host, product, url)] : [];
     }
 
     const area = ":is(#search-results, .search-results, #product-list, .product-list, .product-listing, main)";
@@ -256,9 +222,9 @@ async function extractEditions(host, operation, input) {
         const title = clean(heading) ?? clean(label);
         const key = address?.split("/").at(-1);
         if (!key || !title || editions.has(key)) continue;
-        const published = publicationDate(clean(date));
+        const published = bibliotheca.helpers.v1.parseDate(clean(date), "pt-PT");
         editions.set(key, {
-            externalId: address.slice(origin.length + 1), title, author: clean(author), isbn: normalizedIsbn(isbn ?? isbnText),
+            externalId: address.slice(origin.length + 1), title, author: clean(author), isbn: bibliotheca.helpers.v1.normalizeIsbn(isbn ?? isbnText),
             language: clean(language), publisher: clean(publisher), sourceUrl: address, format: editionFormat(address),
             coverUrl: coverAddress((lazy ?? image)?.replace(/\s+\d+(?:\.\d+)?[wx]$/, "")),
             year: published ? Number(published.slice(0, 4)) : undefined

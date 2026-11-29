@@ -42,6 +42,7 @@ public sealed class BookImportWorker(
         if (import is null)
             return false;
 
+        using var importLogScope = NLog.ScopeContext.PushProperty("ImportId", import.Id);
         if (!import.StartedAtUtc.HasValue)
         {
             import.StartedAtUtc = DateTime.UtcNow;

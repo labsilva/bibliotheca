@@ -65,7 +65,9 @@ internal sealed class HardcoverEditionProvider(IHttpClientFactory clients, Extra
         var phrase = string.IsNullOrWhiteSpace(author) ? title : $"{title} {author}";
         using var client = clients.CreateClient(ProviderId);
         if (extractor?.Manifest.Operations.Contains("editionSearch") == true)
-            return await ExtractSearchAsync(client, phrase, limit, credential, cancellationToken);
+            return await ExtractorTelemetry.ObserveAsync(extractor, "editionSearch", logger,
+                () => ExtractSearchAsync(client, phrase, limit, credential, cancellationToken),
+                result => ExtractorTelemetry.Match(result.Count > 0));
         if (!useBuiltIn) return [];
 
         var ids = await SearchWorksAsync(client, phrase, Math.Min(5, limit), credential, cancellationToken);
@@ -83,8 +85,7 @@ internal sealed class HardcoverEditionProvider(IHttpClientFactory clients, Extra
         int[] ids = [];
         List<ExternalEdition> candidates = [];
         var stage = 0;
-        var json = await JintExtractorExecutor.EvaluateAsync(extractor!.Script, "editionSearch", "", CallAsync, token,
-            ProviderId, logger, hostBindings: HostBindings);
+        var json = await EvaluateExtractorAsync(extractor!, "editionSearch", CallAsync, token);
         var selection = JsonSerializer.Deserialize<int[]>(json);
         if ((Volatile.Read(ref stage) != 4 && (Volatile.Read(ref stage) != 2 || ids.Length != 0)) ||
             selection is null || selection.Length > candidates.Count ||
@@ -154,10 +155,17 @@ internal sealed class HardcoverEditionProvider(IHttpClientFactory clients, Extra
         if (extractor?.Manifest.Operations.Contains("editionResolve") != true)
             return useBuiltIn ? await ReadEditionAsync(client, id, credential, cancellationToken) : null;
 
+        return await ExtractorTelemetry.ObserveAsync(extractor, "editionResolve", logger,
+            () => ExtractEditionAsync(extractor, client, id, credential, cancellationToken),
+            result => ExtractorTelemetry.Match(result is not null));
+    }
+
+    private async Task<ExternalEdition?> ExtractEditionAsync(ExtractorDefinition definition, HttpClient client, int id,
+        string? credential, CancellationToken cancellationToken)
+    {
         ExternalEdition? edition = null;
         var called = 0;
-        var json = await JintExtractorExecutor.EvaluateAsync(extractor.Script, "editionResolve", "", CallAsync,
-            cancellationToken, ProviderId, logger, hostBindings: HostBindings);
+        var json = await EvaluateExtractorAsync(definition, "editionResolve", CallAsync, cancellationToken);
         var selection = JsonSerializer.Deserialize<int?>(json);
         if (Volatile.Read(ref called) != 2 || selection != (edition is null ? null : (int?)id))
             throw new InvalidDataException("Hardcover extractor resolved an invalid edition.");
@@ -172,6 +180,31 @@ internal sealed class HardcoverEditionProvider(IHttpClientFactory clients, Extra
             edition = await ReadEditionAsync(client, id, credential, cancellationToken);
             Volatile.Write(ref called, 2);
             return edition is null ? "null" : id.ToString(CultureInfo.InvariantCulture);
+        }
+    }
+
+    private async Task<string> EvaluateExtractorAsync(ExtractorDefinition definition, string operation,
+        Func<string, string, string, Task<string>> call, CancellationToken token)
+    {
+        HttpRequestException? upstreamFailure = null;
+        try
+        {
+            return await JintExtractorExecutor.EvaluateAsync(definition.Script, operation, "", CallAsync,
+                token, ProviderId, logger, hostBindings: HostBindings);
+        }
+        catch (Jint.Runtime.PromiseRejectedException) when (upstreamFailure is not null && !token.IsCancellationRequested)
+        {
+            throw upstreamFailure;
+        }
+
+        async Task<string> CallAsync(string method, string action, string argument)
+        {
+            try { return await call(method, action, argument); }
+            catch (HttpRequestException error)
+            {
+                upstreamFailure = error;
+                throw;
+            }
         }
     }
 

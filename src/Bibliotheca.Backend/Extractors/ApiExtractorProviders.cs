@@ -14,12 +14,12 @@ internal static class ApiExtractorProviders
         services.AddHttpClient(OpenLibraryEditionProvider.ProviderId);
         services.AddSingleton<OpenLibraryEditionProvider>();
         if (useBuiltIn || library?.Manifest.Operations.Any(operation => operation is "editionSearch" or "editionResolve") == true)
-            services.AddSingleton<IExternalEditionProvider>(provider => Wrap(library, provider.GetRequiredService<OpenLibraryEditionProvider>()));
+            services.AddSingleton<IExternalEditionProvider>(provider => Wrap(library, provider.GetRequiredService<OpenLibraryEditionProvider>(), provider));
         services.AddSingleton<IAuthorPhotoLookup>(provider =>
         {
             var transport = provider.GetRequiredService<OpenLibraryEditionProvider>();
             return library?.Manifest.Operations.Contains("authorProfile") == true
-                ? new ApiAuthorProfileExtractor(library, transport)
+                ? new ApiAuthorProfileExtractor(library, transport, provider.GetRequiredService<ILogger<ApiAuthorProfileExtractor>>())
                 : useBuiltIn ? transport : new EmptyAuthorPhotoLookup();
         });
         services.AddSingleton<IAuthorProfileLookup>(provider => provider.GetRequiredService<IAuthorPhotoLookup>());
@@ -28,12 +28,13 @@ internal static class ApiExtractorProviders
             .RemoveAllLoggers();
         services.AddSingleton<GoogleBooksEditionProvider>();
         if (useBuiltIn || google is not null)
-            services.AddSingleton<IExternalEditionProvider>(provider => Wrap(google, provider.GetRequiredService<GoogleBooksEditionProvider>()));
+            services.AddSingleton<IExternalEditionProvider>(provider => Wrap(google, provider.GetRequiredService<GoogleBooksEditionProvider>(), provider));
         return services;
 
         ExtractorDefinition? Find(string id) => definitions.SingleOrDefault(definition => definition.Manifest.Id == id);
-        IExternalEditionProvider Wrap(ExtractorDefinition? definition, IExternalEditionProvider transport) =>
-            definition is null ? transport : new ApiEditionExtractor(definition, transport, useBuiltIn);
+        IExternalEditionProvider Wrap(ExtractorDefinition? definition, IExternalEditionProvider transport, IServiceProvider services) =>
+            definition is null ? transport : new ApiEditionExtractor(definition, transport, useBuiltIn,
+                services.GetRequiredService<ILogger<ApiEditionExtractor>>());
     }
 }
 
@@ -44,7 +45,8 @@ internal sealed class EmptyAuthorPhotoLookup : IAuthorPhotoLookup
         Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>());
 }
 
-internal sealed class ApiEditionExtractor(ExtractorDefinition definition, IExternalEditionProvider transport, bool useBuiltIn)
+internal sealed class ApiEditionExtractor(ExtractorDefinition definition, IExternalEditionProvider transport, bool useBuiltIn,
+    ILogger<ApiEditionExtractor> logger)
     : IExternalEditionProvider, IExternalEditionResolver
 {
     public string Id => transport.Id;
@@ -54,30 +56,37 @@ internal sealed class ApiEditionExtractor(ExtractorDefinition definition, IExter
     public async Task<IReadOnlyList<ExternalEdition>> SearchAsync(string title, string? author, int limit,
         string? credential, CancellationToken cancellationToken)
     {
-        if (!useBuiltIn && !definition.Manifest.Operations.Contains("editionSearch")) return [];
-        var candidates = await transport.SearchAsync(title, author, limit, credential, cancellationToken);
-        return await SelectAsync("editionSearch", candidates, cancellationToken);
+        const string operation = "editionSearch";
+        if (!definition.Manifest.Operations.Contains(operation))
+            return useBuiltIn ? await transport.SearchAsync(title, author, limit, credential, cancellationToken) : [];
+
+        return await ExtractorTelemetry.ObserveAsync(definition, operation, logger, async () =>
+        {
+            var candidates = await transport.SearchAsync(title, author, limit, credential, cancellationToken);
+            var selected = await ApiExtractorSelection.SelectAsync(definition, operation, candidates, cancellationToken);
+            return selected.Select(index => candidates[index]).ToArray();
+        }, result => ExtractorTelemetry.Match(result.Length > 0));
     }
 
     public async Task<ExternalEdition?> GetEditionAsync(string externalId, string? credential, CancellationToken cancellationToken)
     {
-        if (transport is not IExternalEditionResolver resolver ||
-            !useBuiltIn && !definition.Manifest.Operations.Contains("editionResolve")) return null;
-        var candidate = await resolver.GetEditionAsync(externalId, credential, cancellationToken);
-        return candidate is null ? null :
-            (await SelectAsync("editionResolve", [candidate], cancellationToken)).SingleOrDefault();
-    }
+        const string operation = "editionResolve";
+        if (transport is not IExternalEditionResolver resolver) return null;
+        if (!definition.Manifest.Operations.Contains(operation))
+            return useBuiltIn ? await resolver.GetEditionAsync(externalId, credential, cancellationToken) : null;
 
-    private async Task<IReadOnlyList<ExternalEdition>> SelectAsync(string operation, IReadOnlyList<ExternalEdition> candidates,
-        CancellationToken token)
-    {
-        if (!definition.Manifest.Operations.Contains(operation)) return candidates;
-        var selected = await ApiExtractorSelection.SelectAsync(definition, operation, candidates, token);
-        return selected.Select(index => candidates[index]).ToArray();
+        return await ExtractorTelemetry.ObserveAsync(definition, operation, logger, async () =>
+        {
+            var candidate = await resolver.GetEditionAsync(externalId, credential, cancellationToken);
+            if (candidate is null) return null;
+            var selected = await ApiExtractorSelection.SelectAsync(definition, operation, [candidate], cancellationToken);
+            return selected.Length == 0 ? null : candidate;
+        }, result => ExtractorTelemetry.Match(result is not null));
     }
 }
 
-internal sealed class ApiAuthorProfileExtractor(ExtractorDefinition definition, IAuthorPhotoLookup transport) : IAuthorPhotoLookup
+internal sealed class ApiAuthorProfileExtractor(ExtractorDefinition definition, IAuthorPhotoLookup transport,
+    ILogger<ApiAuthorProfileExtractor> logger) : IAuthorPhotoLookup
 {
     public async Task<IReadOnlyDictionary<string, string>> FindPhotosAsync(FetchedBook book, IReadOnlyList<string> authors,
         CancellationToken cancellationToken) =>
@@ -86,22 +95,24 @@ internal sealed class ApiAuthorProfileExtractor(ExtractorDefinition definition, 
             .ToDictionary(pair => pair.Key, pair => pair.Value.PhotoUrl!, StringComparer.Ordinal);
 
     public async Task<IReadOnlyDictionary<string, AuthorProfile>> FindProfilesAsync(FetchedBook book, IReadOnlyList<string> authors,
-        CancellationToken cancellationToken)
-    {
-        var candidates = (await transport.FindProfilesAsync(book, authors, cancellationToken)).ToArray();
-        var selected = await ApiExtractorSelection.SelectAsync(definition, "authorProfile",
-            candidates.Select(pair => new { name = pair.Key, profile = pair.Value }).ToArray(), cancellationToken);
-        return selected.ToDictionary(index => candidates[index].Key, index => candidates[index].Value, StringComparer.Ordinal);
-    }
+        CancellationToken cancellationToken) =>
+        await ExtractorTelemetry.ObserveAsync(definition, "authorProfile", logger, async () =>
+        {
+            var candidates = (await transport.FindProfilesAsync(book, authors, cancellationToken)).ToArray();
+            var selected = await ApiExtractorSelection.SelectAsync(definition, "authorProfile",
+                candidates.Select(pair => new { name = pair.Key, profile = pair.Value }).ToArray(), cancellationToken);
+            return selected.ToDictionary(index => candidates[index].Key, index => candidates[index].Value, StringComparer.Ordinal);
+        }, result => ExtractorTelemetry.Match(result.Count > 0));
 
-    public async Task<AuthorProfile?> FindProfileByKeyAsync(string sourceAuthorKey, string authorName, CancellationToken cancellationToken)
-    {
-        var candidate = await transport.FindProfileByKeyAsync(sourceAuthorKey, authorName, cancellationToken);
-        if (candidate is null) return null;
-        var selected = await ApiExtractorSelection.SelectAsync(definition, "authorProfile",
-            new[] { new { name = authorName, profile = candidate } }, cancellationToken);
-        return selected.Length == 0 ? null : candidate;
-    }
+    public Task<AuthorProfile?> FindProfileByKeyAsync(string sourceAuthorKey, string authorName, CancellationToken cancellationToken) =>
+        ExtractorTelemetry.ObserveAsync(definition, "authorProfile", logger, async () =>
+        {
+            var candidate = await transport.FindProfileByKeyAsync(sourceAuthorKey, authorName, cancellationToken);
+            if (candidate is null) return null;
+            var selected = await ApiExtractorSelection.SelectAsync(definition, "authorProfile",
+                new[] { new { name = authorName, profile = candidate } }, cancellationToken);
+            return selected.Length == 0 ? null : candidate;
+        }, result => ExtractorTelemetry.Match(result is not null));
 }
 
 internal static class ApiExtractorSelection

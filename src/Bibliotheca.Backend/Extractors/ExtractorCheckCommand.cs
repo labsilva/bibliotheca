@@ -35,7 +35,11 @@ internal static class ExtractorCheckCommand
         var provider = args[1];
         var operation = args[2];
         var elapsed = Stopwatch.StartNew();
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        string? revision = null;
+        var packageLoaded = false;
+        int? upstreamHttpStatus = null;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
         ConsoleCancelEventHandler cancelOnInterrupt = (_, interrupt) =>
         {
             interrupt.Cancel = true;
@@ -52,47 +56,37 @@ internal static class ExtractorCheckCommand
             builder.Services.Configure<PlaywrightOptions>(builder.Configuration.GetSection(PlaywrightOptions.ConfigurationName));
             builder.Services.AddExtractors(builder.Configuration, builder.Environment.ContentRootPath);
             await using var application = builder.Build();
-            var outcome = await CheckAsync(application.Services, builder.Configuration, provider, operation, options, cancellation.Token);
+            var definition = application.Services.GetServices<ExtractorDefinition>().SingleOrDefault(package => package.Manifest.Id == provider);
+            revision = definition?.ScriptRevision;
+            packageLoaded = true;
+            var outcome = await CheckAsync(application.Services, builder.Configuration, definition, provider, operation, options, cancellation.Token);
             return Finish(outcome.Status, outcome.Reason, outcome.Code, outcome.Count);
         }
-        catch (TimeoutException)
+        catch (Exception error) when (!packageLoaded && error is InvalidDataException or JsonException)
+        {
+            return Finish("failed", "invalid_package", 2);
+        }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
             return Finish("failed", "timeout", 1);
         }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        {
-            return Finish("failed", "cancelled_or_timed_out", 1);
-        }
-        catch (HttpRequestException error)
-        {
-            return Finish("failed", error.StatusCode is { } status ? $"upstream_http_{(int)status}" :
-                error.HttpRequestError.ToString(), 1);
-        }
-        catch (InvalidDataException)
-        {
-            return Finish("failed", "invalid_package_or_result", 1);
-        }
-        catch (Jint.Runtime.MemoryLimitExceededException)
-        {
-            return Finish("failed", "memory_limit", 1);
-        }
         catch (Exception error)
         {
-            return Finish("failed", error.GetType().Name, 1);
+            upstreamHttpStatus = (int?)(error as HttpRequestException)?.StatusCode;
+            return Finish("failed", ExtractorTelemetry.Classify(error), 1);
         }
         finally { Console.CancelKeyPress -= cancelOnInterrupt; }
 
         int Finish(string status, string? reason, int code, int? count = null)
         {
-            Console.WriteLine(JsonSerializer.Serialize(new { provider, operation, status, reason, count, elapsedMs = elapsed.ElapsedMilliseconds }));
+            Console.WriteLine(JsonSerializer.Serialize(new { provider, operation, revision, status, reason, upstreamHttpStatus, count, elapsedMs = elapsed.ElapsedMilliseconds }));
             return code;
         }
     }
 
     private static async Task<Outcome> CheckAsync(IServiceProvider services, IConfiguration configuration,
-        string id, string operation, Dictionary<string, List<string>> options, CancellationToken token)
+        ExtractorDefinition? definition, string id, string operation, Dictionary<string, List<string>> options, CancellationToken token)
     {
-        var definition = services.GetServices<ExtractorDefinition>().SingleOrDefault(package => package.Manifest.Id == id);
         if (definition is null || !definition.Manifest.Operations.Contains(operation))
             return new("failed", "package_or_operation_not_enabled", 2);
 
@@ -115,7 +109,7 @@ internal static class ExtractorCheckCommand
                 return new("failed", "invalid_isbn", 2);
             var result = await lookup.FindAsync(options["--name"][0], options["--isbn"]
                 .Select(isbn => new AuthorBiographyEdition(isbn)).ToArray(), token);
-            return result?.Ambiguous == true ? new("no_match", "ambiguous_author", 3) : Outcome.FromCount(result is null ? 0 : 1);
+            return result?.Ambiguous == true ? new(ExtractorTelemetry.NoMatch, ExtractorTelemetry.AmbiguousAuthor, 3) : Outcome.FromCount(result is null ? 0 : 1);
         }
 
         if (operation == "authorProfile")
@@ -187,6 +181,6 @@ internal static class ExtractorCheckCommand
 
     private sealed record Outcome(string Status, string? Reason, int Code, int? Count = null)
     {
-        public static Outcome FromCount(int count) => count == 0 ? new("no_match", "no_match", 3, 0) : new("success", null, 0, count);
+        public static Outcome FromCount(int count) => count == 0 ? new(ExtractorTelemetry.NoMatch, ExtractorTelemetry.NoMatch, 3, 0) : new(ExtractorTelemetry.Success, null, 0, count);
     }
 }

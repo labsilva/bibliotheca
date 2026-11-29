@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Bibliotheca.Backend.Fetchers;
 using Bibliotheca.Backend.Options;
@@ -32,7 +33,18 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
             (json, session) => JavaScriptEditionProvider.Parse(json, definition.Manifest, input, session.Source),
             cancellationToken);
 
-    private async Task<T?> RunAsync<T>(ExtractorDefinition definition, string operation, string input,
+    private Task<T?> RunAsync<T>(ExtractorDefinition definition, string operation, string input,
+        Func<string, ExtractorSession, T?> parse, CancellationToken cancellationToken) where T : class =>
+        ExtractorTelemetry.ObserveAsync(definition, operation, logger,
+            () => RunWithDeadlineAsync(definition, operation, input, parse, cancellationToken), result => result switch
+            {
+                null or Array { Length: 0 } => ExtractorTelemetry.NoMatch,
+                ExtractorResult { Cover: not { Success: true } } when operation == "cover" => ExtractorTelemetry.NoMatch,
+                AuthorBiographyResult { Ambiguous: true } => ExtractorTelemetry.AmbiguousAuthor,
+                _ => ExtractorTelemetry.Success
+            });
+
+    private async Task<T?> RunWithDeadlineAsync<T>(ExtractorDefinition definition, string operation, string input,
         Func<string, ExtractorSession, T?> parse, CancellationToken cancellationToken) where T : class
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -40,10 +52,13 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
         using var hardStop = new CancellationTokenSource();
         using var registration = deadline.Token.Register(() => hardStop.CancelAfter(CleanupLimit));
         var slotAcquired = false;
+        var waitStart = Stopwatch.GetTimestamp();
         try
         {
             await BrowserSlots.WaitAsync(deadline.Token);
             slotAcquired = true;
+            ExtractorTelemetry.ChangeActiveBrowserSlots(1);
+            ExtractorTelemetry.RecordBrowserWait(definition.Manifest.Id, operation, waitStart);
             using var client = clients.CreateClient(ClientName);
             return await WithBrowserAsync(browser =>
                 RunInBrowserAsync(browser, client, definition, operation, input, parse, deadline.Token, logger),
@@ -53,15 +68,20 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (deadline.IsCancellationRequested)
-            {
-                logger?.LogWarning("Extractor {ExtractorId} {Operation} timed out", definition.Manifest.Id, operation);
                 throw new TimeoutException("JavaScript extractor exceeded its deadline.");
-            }
             throw;
         }
         finally
         {
-            if (slotAcquired) BrowserSlots.Release();
+            if (slotAcquired)
+            {
+                ExtractorTelemetry.ChangeActiveBrowserSlots(-1);
+                BrowserSlots.Release();
+            }
+            else
+            {
+                ExtractorTelemetry.RecordBrowserWait(definition.Manifest.Id, operation, waitStart);
+            }
         }
     }
 
@@ -98,9 +118,13 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
                     definition.Manifest.Id, logger, structuredInput: operation is "authorBiography" or "editionSearch" or "editionResolve",
                     hostBindings: ExtractorSession.HostBindings);
             }
-            catch (Jint.Runtime.PromiseRejectedException exception) when (session.RequestFailure is { } failure && !token.IsCancellationRequested)
+            catch (Jint.Runtime.PromiseRejectedException) when (session.NavigationPolicyFailure is { } blocked && !token.IsCancellationRequested)
             {
-                throw new HttpRequestException(failure.Message, exception, failure.StatusCode);
+                throw blocked;
+            }
+            catch (Jint.Runtime.PromiseRejectedException) when (session.RequestFailure is { } failure && !token.IsCancellationRequested)
+            {
+                throw failure;
             }
             if (session.RequestFailure is { } requestFailure && (json is "null" or "[]" || operation == "cover" && session.Cover is null))
                 throw requestFailure;

@@ -6,6 +6,15 @@ namespace Bibliotheca.Backend.Extractors;
 internal static class JintExtractorExecutor
 {
     private static readonly SemaphoreSlim EvaluationSlots = new(4);
+    private static readonly string HelpersV1 = ReadHelpersV1();
+
+    private static string ReadHelpersV1()
+    {
+        using var script = typeof(JintExtractorExecutor).Assembly.GetManifestResourceStream("Bibliotheca.Extractors.Helpers.v1.js")
+            ?? throw new InvalidOperationException("The version 1 extractor helper library is missing.");
+        using var reader = new StreamReader(script);
+        return reader.ReadToEnd();
+    }
 
     internal static async Task<string> EvaluateAsync(string script, string operation, string isbn,
         Func<string, string, string, Task<string>> call, CancellationToken token,
@@ -42,15 +51,17 @@ internal static class JintExtractorExecutor
         Jint.Native.JsValue result;
         try
         {
-            result = engine.Evaluate("""
-                (async (call, operation, input, structured, stringify, parse) => {
+            result = engine.Evaluate($$"""
+                (bibliotheca => (async (call, operation, input, structured, stringify, parse) => {
                     delete globalThis.hostCall;
                     const host = Object.freeze({
-                """ + "\n" + hostBindings + "\n" + """
+                        {{hostBindings}}
                     });
-                """ + "\n" + script + "\n" + """
+                    {{script}}
                     return stringify(await extract(host, operation, structured ? parse(input) : input));
-                })(hostCall, operation, extractorInput, structuredInput, JSON.stringify, JSON.parse)
+                })(hostCall, operation, extractorInput, structuredInput, JSON.stringify, JSON.parse))(
+                    Object.freeze({ helpers: Object.freeze({ v1: {{HelpersV1}} }) })
+                )
                 """, source: extractorId).UnwrapIfPromise(token);
         }
         catch (ExecutionCanceledException) when (token.IsCancellationRequested)

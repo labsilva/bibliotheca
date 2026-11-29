@@ -319,5 +319,5 @@ Authentication__EncryptionCertificate__Password: "${OIDC_ENCRYPTION_PASSWORD:?Se
 ```
 
 Ensure the API container can read the generated files and write to the persistent
-key directory. See [Running](../README.md#running) for the remaining production
+key directory. See [Docker deployment](deployment.md) for the remaining production
 authentication settings and certificate replacement guidance.

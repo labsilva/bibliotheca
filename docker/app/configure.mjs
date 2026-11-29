@@ -27,8 +27,8 @@ export function configuration(env) {
     return value
   }
   const tls = mode === 'direct'
-    ? `listen 443 ssl; ssl_certificate ${tlsPath('TLS_CERTIFICATE')}; ssl_certificate_key ${tlsPath('TLS_CERTIFICATE_KEY')}; ssl_protocols TLSv1.2 TLSv1.3;`
-    : 'listen 80;'
+    ? `listen 8901 ssl; ssl_certificate ${tlsPath('TLS_CERTIFICATE')}; ssl_certificate_key ${tlsPath('TLS_CERTIFICATE_KEY')}; ssl_protocols TLSv1.2 TLSv1.3;`
+    : 'listen 8900;'
   const trust = mode === 'proxy' ? proxies.map(value => `set_real_ip_from ${value};`).join('\n') + '\nreal_ip_header X-Forwarded-For; real_ip_recursive on;' : ''
   const geo = proxies.map(value => `${value} 1;`).join('\n')
   const upstream = `proxy_pass http://127.0.0.1:5500; proxy_http_version 1.1;
@@ -37,12 +37,14 @@ export function configuration(env) {
     proxy_set_header X-Forwarded-Prefix ""; proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade; proxy_read_timeout 3600s; proxy_buffering off;`
   const nginx = `
-geo $realip_remote_addr $trusted_proxy { default 0; ${geo} }
+geo $realip_remote_addr $trusted_proxy { default 0; ${mode === 'proxy' ? geo : ''} }
 map "$trusted_proxy:$http_x_forwarded_proto" $forwarded_proto { default ""; "1:https" https; }
+map $forwarded_proto $unverified_https { default 0; "" 1; }
+log_format bibliotheca_proxy_rejection 'Proxy validation failed peer=$realip_remote_addr trusted_proxy=$trusted_proxy forwarded_https=0 status=$status';
 map $http_upgrade $connection_upgrade { default upgrade; "" close; }
 map $scheme $public_proto { default $scheme; http $forwarded_proto; }
 # Never include the query string: SignalR and invitation links may carry secrets.
-log_format bibliotheca_safe '$remote_addr - $remote_user [$time_local] "$request_method $uri $server_protocol" $status $body_bytes_sent';
+log_format bibliotheca_safe 'peer=$realip_remote_addr client=$remote_addr trusted_proxy=$trusted_proxy forwarded_https=$forwarded_proto [$time_local] "$request_method $uri $server_protocol" $status $body_bytes_sent';
 server {
   ${tls}
   server_name ${origin.hostname};
@@ -51,7 +53,8 @@ server {
   if ($host != ${origin.hostname}) { return 421; }
   client_max_body_size ${bodyLimit};
   root /usr/share/nginx/html; index index.html;
-  access_log /dev/stdout bibliotheca_safe; error_log /dev/stderr;
+  ${mode === 'proxy' ? 'access_log /dev/stdout bibliotheca_proxy_rejection if=$unverified_https; access_log /dev/stdout bibliotheca_safe if=$forwarded_proto;' : 'access_log /dev/stdout bibliotheca_safe;'}
+  error_log /dev/stderr;
   server_tokens off;
   add_header Strict-Transport-Security "max-age=31536000" always;
   add_header X-Content-Type-Options nosniff always;
@@ -75,7 +78,7 @@ server {
 }
 # Private health listener bypasses public proxy validation but verifies Kestrel through nginx.
 server { listen 127.0.0.1:8090; location = /api/health { proxy_pass http://127.0.0.1:5500; proxy_set_header Host ${origin.host}; proxy_set_header X-Forwarded-Proto https; } location / { return 404; } }
-${mode === 'direct' ? `server { listen 80; server_name ${origin.hostname}; return 308 https://${origin.host}$request_uri; }` : ''}
+${mode === 'direct' ? `server { listen 8900; server_name ${origin.hostname}; return 308 https://${origin.host}$request_uri; }` : ''}
 `
   return { nginx, runtime: {
     API_URL: origin.origin, OIDC_AUTHORITY: origin.origin,

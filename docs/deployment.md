@@ -3,97 +3,151 @@
 Bibliotheca supports two deployment models. `docker-compose.yml` keeps API, web
 and Playwright in separate images. `docker-compose.app.yml` runs all three in
 one `bibliotheca-app` image: nginx serves the frontend, Kestrel serves the API,
-and Chromium runs through Playwright under Xvfb. Both images support Linux
-amd64 and arm64; no desktop environment is needed on the host.
+and Chromium runs through Playwright under Xvfb. The release workflow targets Linux amd64 and arm64. The host does not need a
+desktop environment.
 
 ## Guided setup for a new combined installation
 
-From the repository root, run `node setup.mjs` with Node.js and OpenSSL installed.
-The assistant asks for your HTTPS origin, TLS mode, host networking and image.
-It writes `.env` and `appsettings.json`, creates the mount directories, generates
-two OIDC certificates and stores their passwords in separate files under
-`secrets/`. It refuses to overwrite existing configuration or initialize a
-populated data directory. No npm installation is required.
+The [quick start](../README.md#quick-start) uses the integrated image to run
+setup against a bind-mounted deployment directory. Use a tag that includes
+setup and keep the image reference the same for generation and runtime.
+The generated Compose file refers to the published image and needs no source
+checkout, host Node.js, or host OpenSSL.
 
-Before starting Compose on Linux, apply the bind-mount permissions described
-under [Process identities](#process-identities-and-chromium-isolation) and
-[Mounted certificate passwords](#mounted-certificate-passwords). Configure your
-reverse proxy or supply the direct TLS PEM files. Then follow the printed build
-or pull commands. Read the bootstrap code from the protected `appsettings.json`
-to register the first account, remove the code, assign the administrator ID and
-restart the app as described below. Use a published release tag if you choose
-to pull a prebuilt image.
+Setup writes `docker-compose.app.yml`, `.env`, `appsettings.json`,
+`seccomp.json`, `cert/{signing,encryption}.pfx` and the two password files
+under `secrets/`. It also prepares `data/` and `temp/`. On native Linux the
+container sets permissions for API UID/GID 1654 and isolates the private files
+from Chromium's browser user. On hosts without native Linux bind-mount
+semantics, verify the mounted permissions before starting.
+The OIDC certificate passwords are mounted as files. Compose's environment
+contains paths and public deployment settings. Keep `appsettings.json`,
+`cert/`, `secrets/`, and `data/` private and back them up.
 
-## Combined image: first installation
+Setup refuses existing output files and nonempty `data/`, `temp/`, `cert/`,
+or `secrets/` directories. An ordinary failure rolls back files and directories
+created by that run. If a forced termination leaves `.bibliotheca-setup.lock`,
+first confirm the setup container has stopped. Check for protected staging
+directories named `.bibliotheca-setup-*` and partial outputs. Move the
+interrupted files to a private location or start again in a new empty
+directory. Preserve any data or credentials from a working installation.
 
-1. Copy `docker/app/env.example` to `.env` and edit it. Set `PUBLIC_URL` to the
-   actual HTTPS origin, without a path (for example `https://books.example.org`).
-   No particular hostname, registry, reverse proxy, or Docker network is required.
-2. Copy `docker/app/appsettings.example.json` to `appsettings.json`. Create the
-   data, temp and cert directories selected by `.env` before starting Compose.
-   For a new database, configure `Authentication:BootstrapCode` with a random
-   secret of at least 32 characters, kept outside version control. The first
-   registration requires that secret; remove it after creating the account.
-   Configure `Authorization:CatalogueManagerUserIds` for the accounts allowed
-   to manage the shared catalogue; see the root README for details.
-   After registration, determine the administrator's numeric ID from the
-   `Users` table in the SQLite database and configure
-   `Authorization:AdministratorUserIds` with that ID, then restart the app.
-   Only configured administrators may create invitations; an empty list
-   grants nobody that permission. Do not assume an existing catalogue manager
-   or the first account is automatically an administrator.
-3. Create **two distinct** PKCS#12 certificates for OIDC signing and encryption,
-   as described in the root README. Put them at `CERT_PATH/signing.pfx` and
-   `CERT_PATH/encryption.pfx`, and store each password in a separate file under `secrets/`. Set
-   `OIDC_SIGNING_PASSWORD_FILE` and `OIDC_ENCRYPTION_PASSWORD_FILE` in `.env`
-   to those host paths; Compose mounts their contents under `/run/secrets`. These are not
-   the web server's TLS certificate. They and the persistent Data Protection
-   keys in `/app/data/keys` must survive upgrades and restarts.
-4. Choose TLS proxy or direct TLS below. Build locally with
-   `docker compose -f docker-compose.app.yml build`, or set `APP_IMAGE` to a
-   published image and run `docker compose -f docker-compose.app.yml pull`.
-5. Start with `docker compose -f docker-compose.app.yml up -d`. Open `PUBLIC_URL`
-   and register the first account. Inspect logs with
-   `docker compose -f docker-compose.app.yml logs -f app`.
+For a SQLite-only restore with Docker user namespace remapping, set ownership
+inside the same Docker daemon's namespace. From the deployment directory,
+with `image` set as in the quick start and the API still stopped, run:
 
-The sample publishes host ports on loopback by default. Change
-`APP_BIND_ADDRESS` deliberately when another machine must reach the container.
-Compose variables also configure image, port mappings, mount locations, upload
-limit and shared memory. Additional backend settings use the normal
-`appsettings.json` keys or ASP.NET `Section__Key` environment overrides in a
-Compose override. Combined mode owns its issuer/frontend origin, loopback
-Kestrel endpoint and internal Playwright address; derive these from `PUBLIC_URL`
-instead of configuring conflicting values.
+```sh
+docker run --rm --entrypoint install \
+  --mount "type=bind,source=$PWD,target=/deployment" \
+  --mount "type=bind,source=/absolute/path/backup.db,target=/backup.db,readonly" \
+  "$image" -o 1654 -g 1654 -m 600 /backup.db /deployment/data/Bibliotheca.db
+```
 
-The built-in nginx access log omits query strings. Configure every external
-reverse proxy, including Nginx Proxy Manager, and any telemetry collector to
-omit or redact query strings and authorization headers as well: SignalR and
-invitation links can contain credentials. Review existing logs and their
-retention before exposing an installation publicly.
+## Account roles
 
-## External TLS proxy (nginx, Nginx Proxy Manager, Traefik, Caddy, etc.)
+Read `Authentication.BootstrapCode` with a privileged editor and enter it
+in the first user's registration invite field. Remove it from `appsettings.json`
+as soon as registration succeeds, or before starting with a restored database.
+With the API stopped, look up the numeric IDs in the SQLite database,
+for example with `sqlite3 data/Bibliotheca.db 'SELECT Id, Name FROM Users;'`
+using a user with access to the file. Set both role lists as needed.
 
-Use `TLS_MODE=proxy`. Forward to the app's HTTP port and configure the outer
-proxy to preserve `Host`, set `X-Forwarded-Proto: https`, and correctly set
-`X-Forwarded-For`; enable WebSockets and match any upload/time limits needed.
-Set `TRUSTED_PROXIES` to comma-separated **connecting proxy** IPs or dedicated
-CIDR networks. The app rejects requests without HTTPS metadata from a trusted
-source; broad trust ranges allow other clients to forge proxy metadata.
+```json
+"Authorization": {
+  "AdministratorUserIds": [1],
+  "CatalogueManagerUserIds": [1]
+}
+```
 
-For a proxy on the host, point it at `127.0.0.1:APP_HTTP_PORT` and identify the
-actual Docker-side source address seen by nginx. For a proxy in another
-container, attach both containers to a shared network with a Compose override
-and forward to `app:80`. Prefer trusting a fixed proxy address or a dedicated
-proxy network. Container names are not accepted in `TRUSTED_PROXIES`.
+Use your actual account IDs. Administrators manage invitations. Catalogue
+managers can edit or delete shared catalogue entries. Either list may be
+empty. Restart with `docker compose -f docker-compose.app.yml restart bibliotheca`
+after editing settings. Keep the file readable by API UID 1654 and mode 600.
 
-For **Nginx Proxy Manager**, create a Proxy Host for the `PUBLIC_URL` hostname,
-select scheme HTTP and the reachable app address/port, enable Websockets
-Support, and configure its TLS certificate and Force SSL. Configure trust as
-above using your own network/IPs; the image has no NPM-specific dependency.
+## External TLS proxy
 
-The inner nginx normalizes headers and Kestrel accepts its local forwarding.
-Kestrel and Playwright listen only on loopback; never publish ports 5500, 8080
-or 8081 from inside the combined container. Only nginx's ports 80/443 are public.
+Use `TLS_MODE=proxy`. Configure the proxy to preserve the public `Host`,
+set `X-Forwarded-Proto: https`, set `X-Forwarded-For` from trusted connection
+information, and enable WebSockets. Configure every proxy to omit query
+strings and authorization headers from logs. SignalR and invitation URLs can
+carry credentials.
+
+`TRUSTED_PROXIES` accepts exact IPs and narrowly scoped CIDRs for connecting
+peers. nginx checks the original socket peer before rewriting the client IP.
+Trusting a network grants forwarding authority to every member. Reserve a
+trusted network for Bibliotheca and its reverse proxy, and keep unrelated
+containers off it. Kestrel and Playwright use private loopback ports inside
+the integrated container.
+
+### Cloudflare Tunnel on a shared network
+
+Create a dedicated bridge and inspect its actual subnet. Docker can choose an
+unused subnet, or you can create it using an explicit unused CIDR.
+
+```sh
+docker network create bibliotheca-proxy
+docker network inspect --format '{{range .IPAM.Config}}{{println .Subnet}}{{end}}' bibliotheca-proxy
+```
+
+In setup select `proxy`, then `shared`, enter `bibliotheca-proxy`, and enter
+its CIDR as the trust range. Compose joins the external network and publishes
+zero host ports. A recreated cloudflared connector can change IP within the
+trusted CIDR. If the network is replaced with a different subnet, update
+`TRUSTED_PROXIES` in `.env` and recreate Bibliotheca.
+
+In cloudflared's existing Compose file, add the following to that service and
+the top-level network definitions. Keep any networks it already uses. If it
+previously used Compose's implicit default network, include `default` to keep it.
+
+```yaml
+services:
+  cloudflared:
+    networks: [default, bibliotheca-proxy]
+networks:
+  bibliotheca-proxy:
+    external: true
+```
+
+Apply that change in the connector's project with `docker compose up -d cloudflared`.
+In the tunnel's public hostname route, set the origin to
+`http://bibliotheca:8900` and preserve the public HTTP Host. Public HTTPS
+terminates at Cloudflare on port 443.
+
+### Published host ports
+
+Proxy mode defaults to `127.0.0.1:8900:8900`. For a connector running on the
+Docker host, use `http://127.0.0.1:8900`. Set `TRUSTED_PROXIES` to the actual
+connecting peer. On a native Docker bridge the published-port path may appear
+as the bridge gateway. To discover it, use `127.0.0.1` as the initial trust
+entry, make a test request through the proxy, and read `peer=` in the
+validation log if the request is rejected. Trust the observed gateway only
+when it represents the intended path. A gateway cannot distinguish multiple
+clients that reach nginx through the same translated address, so restrict
+access to the host binding. For containerized proxies, prefer the dedicated
+shared network. Bind address and host ports are editable via
+`APP_BIND_ADDRESS`, `APP_HTTP_PORT`, and, for direct mode, `APP_HTTPS_PORT`.
+
+For Nginx Proxy Manager and other proxies, choose HTTP upstream with the
+reachable address and port, and enable TLS and WebSockets at the proxy.
+
+## Troubleshooting
+
+- **DNS**. Compare A and AAAA answers for the public hostname from your local
+  resolver and a public resolver, for example
+  `dig books.example.org A` and `dig @1.1.1.1 books.example.org A`. Repeat with
+  `AAAA`. If a local resolver such as Pi-hole returns different results, check
+  its overrides, filtering, and cache.
+- **Tunnel 502**. Check the status with
+  `docker compose -f docker-compose.app.yml ps bibliotheca` and follow startup
+  with `docker compose -f docker-compose.app.yml logs -f bibliotheca`.
+  Check that the connector can reach `http://bibliotheca:8900` on the shared
+  network or `http://127.0.0.1:8900` when running on the Docker host.
+- **Proxy validation 400**. Check the Bibliotheca logs for
+  `Proxy validation failed`. The entry shows nginx's original `peer`, whether
+  it matched `TRUSTED_PROXIES`, and whether HTTPS forwarding was accepted.
+  Verify the peer and the proxy's `X-Forwarded-Proto: https` setting.
+  Edit `.env` and run `docker compose -f docker-compose.app.yml up -d` to
+  recreate the service after changing trust.
 
 ## Direct HTTPS without an external proxy
 
@@ -103,11 +157,25 @@ container, mounted read-only (the example uses `CERT_PATH/tls`). Set
 `APP_BIND_ADDRESS` and published HTTPS port as needed, and include a nonstandard
 public port in `PUBLIC_URL` if applicable. HTTP redirects to that configured
 HTTPS origin. `TRUSTED_PROXIES` is unnecessary; forwarded metadata from clients
-is ignored. Use a certificate trusted by browsers; the image does not request
-public certificates or automatically renew them. Restart/recreate the container
+is ignored. Use a certificate trusted by browsers and arrange issuance and renewal outside
+the container. Restart/recreate the container
 after replacing certificates.
 
 ## Build and lifecycle
+
+From a source checkout, run `node setup.mjs` with Node.js and OpenSSL.
+It generates `docker-compose.app.local.yml` alongside the versioned
+`docker-compose.app.yml` example. Apply [Linux mount permissions](#process-identities-and-chromium-isolation)
+and [password file permissions](#mounted-certificate-passwords), then run
+`docker compose -f docker-compose.app.local.yml up -d --build` to build and
+start from source. If you chose a published image, use `--no-build` instead.
+
+The versioned Compose example publishes proxy-mode HTTP on loopback. For
+manual direct TLS add an HTTPS port mapping to target `8901`; for a
+shared-network deployment remove the ports and attach the external network as
+setup does. See `docker/app/env.example` for supported variables and
+`docker/app/appsettings.example.json` for backend settings.
+
 
 `./build.ps1 -Registry your-registry/ -App` builds and pushes a multi-platform
 manifest for linux/amd64 and linux/arm64. Add `-RegistryHttp` only for an
@@ -120,13 +188,34 @@ native nodes for both target architectures or configured ARM64 emulation when
 building on amd64. For a security rebuild, refresh the base images and bypass
 cached package-install layers so the build applies current repository updates.
 
-The combined entrypoint validates configuration and nginx before starting the
-API, nginx and Playwright/Xvfb. A service exit terminates the container, and
+The combined entrypoint validates configuration, starts Playwright/Xvfb, and
+waits for API database readiness before opening the nginx listeners. A service exit terminates the container, and
 Compose's restart policy restarts it. SIGTERM stops all process groups. Logs
 go to Docker stdout/stderr. The healthcheck probes the browser and an API
 database-readiness request through nginx; initialization/migrations complete
 before Kestrel begins accepting requests. Chromium needs shared memory; the
 example reserves 512 MB (`APP_SHM_SIZE`). Measure host RAM with your workload.
+
+## Upgrade from the old integrated service
+
+Back up the deployment and keep a copy of the previous Compose file. In the
+same Compose project, stop and remove only the old `app` service before
+bringing up the renamed service. Use the original project name if it was
+set explicitly.
+
+```sh
+docker compose -f docker-compose.app.previous.yml stop app
+docker compose -f docker-compose.app.previous.yml rm -f app
+```
+
+Check that the old API is stopped before starting `bibliotheca` against the
+same SQLite data. Keep the existing mounts, OIDC certificates and Data
+Protection keys. Update the image, container-side targets to `8900` and
+`8901`, and any shared-network proxy destination to
+`http://bibliotheca:8900` together. For image `1.0.0`, mappings such as
+`8900:80` and `8901:443` remain correct. Host port overrides can remain
+the same when the upgraded target ports change. Recheck proxy trust if the
+connecting peer changes.
 
 ## Existing data and separate mode
 
@@ -136,7 +225,15 @@ update the outer proxy. Changing the OIDC issuer may require users to sign in
 again. Do not run two API instances against the same SQLite file concurrently.
 The separate Compose file remains independent and retains external Playwright.
 
-The web image now accepts runtime `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`,
+The separate API's production settings use the normal ASP.NET Core configuration
+keys. Set `Authentication:Issuer` to the API's public HTTPS URL and
+`Authentication:FrontendOrigin` to the browser-facing origin. Persist
+`Authentication:DataProtectionKeyPath` on private storage. See the
+[OIDC certificates guide](certificates.md#oidc-certificates) to generate the
+separate signing and encryption certificates, and the
+[browser session guide](browser-sessions.md) for session lifetimes and checks.
+
+The web image accepts runtime `OIDC_AUTHORITY`, `OIDC_CLIENT_ID`,
 `OIDC_REDIRECT_URI`, `OIDC_POST_LOGOUT_REDIRECT_URI`, `OIDC_SCOPE` and `API_URL`.
 Legacy `VUE_APP_VITE_OIDC_*` aliases remain accepted. Runtime values are public,
 never secrets. Vite environment settings remain development/build fallbacks.
@@ -199,7 +296,7 @@ Keep the profile reviewed with browser updates. The host must permit unprivilege
 user namespaces (including its AppArmor policy); a denied namespace causes startup
 failure. Do not fix it by enabling privileged mode or disabling Chromium's sandbox.
 Capabilities are dropped; the combined root supervisor retains only identity
-switching, process termination and low-port binding capabilities.
+switching and process termination capabilities.
 
 Browser traffic uses an HTTPS CONNECT proxy which denies IP literals, non-443
 ports, private/loopback/link-local/metadata destinations and IPv6. DNS is resolved
@@ -329,4 +426,4 @@ BIBLIOTHECA_PLAYWRIGHT_IMAGE=ghcr.io/labsilva/bibliotheca/bibliotheca-playwright
 
 Authenticate Docker to ghcr.io if the images are private, then run
 `docker compose pull` and `docker compose up -d --no-build`. For the combined
-topology, use `ghcr.io/labsilva/bibliotheca/bibliotheca-app:v1.2.3`.
+topology, use the exact app image tag from the [quick start](../README.md#quick-start).

@@ -41,6 +41,12 @@
               Choose edition
             </button>
             <form v-if="selected === edition" class="import-form" @submit.prevent="addEdition">
+              <template v-if="edition.sources.length > 1">
+                <label for="external-edition-source">Import source</label>
+                <select id="external-edition-source" v-model="sourceIndex" :disabled="importing">
+                  <option v-for="(source, index) in edition.sources" :key="index" :value="index">{{ source.name }}</option>
+                </select>
+              </template>
               <label for="external-edition-shelf">Destination shelf</label>
               <select id="external-edition-shelf" v-model="shelfId" :disabled="importing || loadingShelves">
                 <option :value="null">Leave unshelved</option>
@@ -70,6 +76,7 @@ const title = ref('')
 const author = ref('')
 const response = shallowRef(null)
 const selected = shallowRef(null)
+const sourceIndex = ref(0)
 const shelves = ref([])
 const shelfId = ref(null)
 const loading = ref(false)
@@ -125,6 +132,7 @@ async function search() {
 async function select(edition) {
   const previous = selected.value
   selected.value = previous === edition ? null : edition
+  sourceIndex.value = 0
   shelfId.value = props.initialShelfId ?? null
   importError.value = ''
   if (!selected.value || shelvesLoaded || loadingShelves.value) return
@@ -145,7 +153,8 @@ async function select(edition) {
 async function addEdition() {
   if (!selected.value || importing.value) return
 
-  const source = selected.value.sources[0]
+  const source = selected.value.sources[sourceIndex.value]
+  if (!source) return
   importing.value = true
   importError.value = ''
   emit('busy', true)

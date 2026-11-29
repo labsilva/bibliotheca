@@ -25,35 +25,41 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
         StoreFetchedBookArgs args, 
         CancellationToken cancellationToken = default)
     {
-        args.Book = args.Book with
-        {
-            Isbn = args.Book.Isbn.Replace("-", string.Empty)
-        };
-        var book = await _dbContext
-            .Books
-            .AsSplitQuery()
-            .AsTracking()
-            .Include(i => i.BookCover)
-            .Include(i => i.Authors)
-            .Include(i => i.Collection)
-            .Include(i => i.ExternalLinks)
-            .Include(i => i.Publisher)
-            .Include(i => i.Genres)
-            .FirstOrDefaultAsync(a => a.Isbn.Equals(args.Book.Isbn), cancellationToken: cancellationToken);
-
-        if(book is null)
-        {
-            _logger.LogInformation("Creating new book");
-            book = await ProcessNewBook(args, cancellationToken);
-        }
-        else
-        {
-            _logger.LogInformation("Updating book");
-            book = await ProcessExistingBook(book, args, cancellationToken);
-        }
-
+        await PrepareProfilesAsync(args, cancellationToken);
+        var book = await ApplyAsync(args, cancellationToken);
         await _dbContext.SaveChangesAsync(cancellationToken);
         return new StoreFetchedBookResult { Result = true, BookId = book.BookId };
+    }
+
+    internal async Task PrepareProfilesAsync(StoreFetchedBookArgs args, CancellationToken token)
+    {
+        var names = AuthorNames(args.Book);
+        var complete = await _dbContext.Authors.Where(author => names.Contains(author.AuthorName))
+            .GroupBy(author => author.AuthorName)
+            .Where(group => group.All(author =>
+                author.PhotoUrl != null && author.PhotoUrl != "" && author.Biography != null && author.Biography != "" &&
+                author.BiographySourceUrl != null && author.BiographySourceUrl != ""))
+            .Select(group => group.Key).ToArrayAsync(token);
+        args.PreparedProfiles = await LookupProfilesAsync(args.Book, names.Except(complete, StringComparer.Ordinal).ToArray(), token);
+    }
+
+    internal async Task<Book> ApplyAsync(StoreFetchedBookArgs args, CancellationToken cancellationToken)
+    {
+        var canonical = EditionIsbn.Normalize(args.Book.Isbn);
+        var isbn = canonical ?? args.Book.Isbn.Replace("-", string.Empty);
+        args.Book = args.Book with { Isbn = isbn };
+        var variants = canonical is null ? new[] { isbn } : EditionIsbn.CatalogueVariants(canonical).ToArray();
+        var book = await _dbContext.Books.AsSplitQuery().AsTracking()
+            .Include(i => i.BookCover).Include(i => i.Authors).Include(i => i.Collection)
+            .Include(i => i.ExternalLinks).Include(i => i.Publisher).Include(i => i.Genres)
+            .Where(i => canonical == null ? i.Isbn == isbn : variants.Contains(i.Isbn.Replace("-", "").Replace(" ", "").ToUpper()))
+            .OrderByDescending(i => i.Isbn == isbn).ThenBy(i => i.BookId)
+            .FirstOrDefaultAsync(cancellationToken);
+        if (book is null)
+            return await ProcessNewBook(args, cancellationToken);
+
+        await RefreshExistingAsync(book, args, cancellationToken);
+        return book;
     }
 
     public async Task<bool> RefreshExistingAsync(Book book, StoreFetchedBookArgs args, CancellationToken cancellationToken)
@@ -83,7 +89,7 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
 
     private static bool RefreshCover(Book book, FetchedCover? cover)
     {
-        if (cover is not { Success: true, Image.Length: > 0 } || string.IsNullOrWhiteSpace(cover.MimeType))
+        if (cover is not { Image.Length: > 0 } || string.IsNullOrWhiteSpace(cover.MimeType))
             return false;
 
         var changed = book.BookCover?.MimeType != cover.MimeType ||
@@ -132,42 +138,6 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
         return metadata is not null;
     }
 
-    private async Task<Book> ProcessExistingBook(
-        Book book,
-        StoreFetchedBookArgs args, 
-        CancellationToken cancellationToken)
-    {
-        book.LastMetadataRefreshOn = DateTime.Now;
-        book.ModifiedOn = DateTime.Now;
-        book.PublishedOn = args.Book.PublishedOn;
-        if (args.Cover is not null)
-        {
-            if (book.BookCover is not null)
-            {
-                book.BookCover = new BookCover
-                {
-                    Cover = args.Cover.Image,
-                    MimeType = args.Cover.MimeType,
-                };
-                var externalLinkBookCover = book.ExternalLinks.FirstOrDefault(a => a.Notes.Equals("Book cover"));
-                if (externalLinkBookCover is not null)
-                {
-                    externalLinkBookCover.Url = args.Cover.Url;
-                }
-                else
-                {
-                    book.ExternalLinks.Add(new BookExternalLinks { Url = args.Cover.Url, Notes = "Book cover" });
-                }
-            }
-        }
-        book.AdditionalData = args.Book.Metadata;
-        
-        await ProcessAuthorsAsync(book, args, cancellationToken);
-        await ProcessPublisherAsync(book, args, cancellationToken);
-        await ProcessMetadataAsync(book, args, cancellationToken);
-        return book;
-    }
-
     internal async Task<Book> ProcessNewBook(StoreFetchedBookArgs args, CancellationToken cancellationToken)
     {
         var book = new Book
@@ -186,21 +156,14 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
             PublishedOn = args.Book.PublishedOn,
         };
 
-        if (args.Cover != null)
-        {
-            book.BookCover = new BookCover
-            {
-                Cover = args.Cover.Image,
-                MimeType = args.Cover.MimeType
-            };
-            book.ExternalLinks.Add(new BookExternalLinks { Url = args.Cover.Url, Notes = "Book cover" });
-        }
+        RefreshCover(book, args.Cover);
 
         book.ExternalLinks.Add(new BookExternalLinks { Url = args.Book.Url, Notes = "Metadata fetched from" });
         book.AdditionalData = args.Book.Metadata;
 
         await ProcessAuthorsAsync(book, args, cancellationToken);
-        await ProcessPublisherAsync(book, args, cancellationToken);
+        if (!string.IsNullOrWhiteSpace(args.Book.PublishedBy))
+            await ProcessPublisherAsync(book, args, cancellationToken);
         await ProcessMetadataAsync(book, args, cancellationToken);
         await _dbContext.Books.AddAsync(book, cancellationToken);
         return book;
@@ -261,8 +224,7 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
         book.Authors ??= new List<Author>();
         var changed = false;
         var incompleteProfiles = new List<Author>();
-        var names = (args.Book.Authors ?? []).Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim())
-            .Distinct(StringComparer.Ordinal).ToArray();
+        var names = AuthorNames(args.Book);
         string[][] evidence = args.Book.HasStructuredAuthors && names.Length > 0 ? [names] : [];
         if (useExistingAuthors && names.Length == 0)
             names = book.Authors.Select(author => author.AuthorName).Distinct().ToArray();
@@ -291,23 +253,33 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
         if (incompleteProfiles.Count == 0)
             return changed;
 
-        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var profiles = args.PreparedProfiles ??
+            await LookupProfilesAsync(args.Book, incompleteProfiles.Select(author => author.AuthorName).ToArray(), cancellationToken);
+        foreach (var author in incompleteProfiles)
+            if (profiles.TryGetValue(author.AuthorName, out var profile))
+                changed |= profile.ApplyTo(author);
+        return changed;
+    }
+
+    private static string[] AuthorNames(FetchedBook book) =>
+        (book.Authors ?? []).Where(name => !string.IsNullOrWhiteSpace(name)).Select(name => name.Trim())
+            .Distinct(StringComparer.Ordinal).ToArray();
+
+    private async Task<IReadOnlyDictionary<string, AuthorProfile>> LookupProfilesAsync(
+        FetchedBook book, string[] names, CancellationToken token)
+    {
+        if (names.Length == 0) return new Dictionary<string, AuthorProfile>();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(5));
         try
         {
-            var namesToEnrich = incompleteProfiles.Select(author => author.AuthorName).ToArray();
-            var profiles = await _authorProfiles.FindProfilesAsync(args.Book, namesToEnrich, deadline.Token).WaitAsync(deadline.Token);
-            foreach (var author in incompleteProfiles)
-            {
-                if (profiles.TryGetValue(author.AuthorName, out var profile))
-                    changed |= profile.ApplyTo(author);
-            }
+            return await _authorProfiles.FindProfilesAsync(book, names, deadline.Token).WaitAsync(deadline.Token);
         }
-        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
+        catch (Exception exception) when (!token.IsCancellationRequested)
         {
             _logger.LogWarning(exception, "Could not look up profiles for imported book authors.");
+            return new Dictionary<string, AuthorProfile>();
         }
-        return changed;
     }
 
     private async Task ProcessPublisherAsync(
@@ -339,6 +311,7 @@ public record StoreFetchedBookArgs
 {
     public FetchedBook Book { get; set; }
     public FetchedCover? Cover { get; set; }
+    internal IReadOnlyDictionary<string, AuthorProfile>? PreparedProfiles { get; set; }
 }
 
 public record StoreFetchedBookResult

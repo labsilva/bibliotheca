@@ -16,8 +16,8 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount, onMounted } from 'vue'
-import { recordImport, refreshImportHistory, resetImportHistory } from '@/composables/useImportHistory'
+import { onBeforeUnmount, onMounted, watch } from 'vue'
+import { importEntries, recordImport, refreshImportHistory, resetImportHistory } from '@/composables/useImportHistory'
 import AppShell from '@/components/AppShell.vue'
 import Topbar from '@/components/Topbar.vue'
 import Sidebar from '@/components/Sidebar.vue'
@@ -31,13 +31,16 @@ function refreshImports() {
   refreshImportHistory().catch(() => {})
 }
 
-onMounted(() => window.addEventListener('online', refreshImports))
+onMounted(() => {
+  window.addEventListener('online', refreshImports)
+  refreshImports()
+})
 onBeforeUnmount(() => {
   window.removeEventListener('online', refreshImports)
   resetImportHistory()
 })
 
-useBooksHub(({ isbn, success, title, bookId, import: progress }) => {
+const { connected } = useBooksHub(({ isbn, success, title, bookId, import: progress }) => {
   recordImport(progress)
   const summary = progress?.total > 1
     ? ` (${progress.succeeded + progress.failed} of ${progress.total} processed)`
@@ -50,4 +53,13 @@ useBooksHub(({ isbn, success, title, bookId, import: progress }) => {
     links: success && bookId != null ? [{ label: 'Open book', href: `/books/${bookId}` }] : [],
   })
 }, refreshImports)
+
+watch(
+  [connected, () => importEntries.value.some(entry => entry.status === 'queued' || entry.status === 'processing')],
+  ([online, pending], _, onCleanup) => {
+    if (online || !pending) return
+    const poll = setInterval(() => { if (navigator.onLine) refreshImports() }, 5000)
+    onCleanup(() => clearInterval(poll))
+  },
+)
 </script>

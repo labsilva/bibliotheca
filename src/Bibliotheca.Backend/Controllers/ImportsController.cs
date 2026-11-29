@@ -47,7 +47,11 @@ public sealed class ImportsController : ControllerBase
         [FromServices] BibliothecaDbContext database, CancellationToken cancellationToken)
     {
         if (BookPage.From(page, size) is not { } pagination)
-            return BadRequest("Page must be non-negative and size must be between 1 and 100.");
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Detail = "Page must be non-negative and size must be between 1 and 100."
+            });
 
         var owner = User.GetUsername();
         var total = await database.BookImports.Where(import => import.Owner == owner && (import.BatchId ?? import.Id) == id)
@@ -100,7 +104,11 @@ public sealed class ImportsController : ControllerBase
         if (request.Items != null)
         {
             if (request.Items.Any(item => item == null))
-                return BadRequest("Select a failed item and enter a valid ISBN.");
+                return BadRequest(new ProblemDetails
+                {
+                    Status = StatusCodes.Status400BadRequest,
+                    Detail = "Select a failed item and enter a valid ISBN."
+                });
             var ids = request.Items.Select(item => item.ImportId).Distinct().ToArray();
             failedImports = failedImports.Where(import => ids.Contains(import.Id));
         }

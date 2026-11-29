@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using System.Reflection;
 using Bibliotheca.Backend.Fetchers;
 using Bibliotheca.Backend.Services;
@@ -59,6 +60,7 @@ internal static class ExtractorRegistration
         services.AddSingleton<IWookCoverReader>(provider => provider.GetRequiredService<WookPlaywrightPageReader>());
         if (useBuiltInProviders)
         {
+            services.TryAddTransient<WookBookFetcher>();
             services.AddSingleton<BertrandAuthorLookup>();
             services.AddSingleton<IWookAuthorLookup, WookAuthorLookup>();
         }

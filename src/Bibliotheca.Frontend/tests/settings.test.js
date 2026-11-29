@@ -4,7 +4,7 @@ import api from '@/lib/http.js'
 import { getUser, oidc } from '@/auth/oidc'
 import { useSettingsStore } from '@/stores/settingsStore.js'
 
-vi.mock('@/lib/http.js', () => ({ default: { get: vi.fn(), put: vi.fn() } }))
+vi.mock('@/lib/http.js', () => ({ default: { get: vi.fn(), patch: vi.fn() } }))
 vi.mock('@/auth/oidc', () => ({
   getUser: vi.fn(),
   oidc: {
@@ -26,7 +26,7 @@ describe('library settings', () => {
     pinia = createPinia()
     getUser.mockResolvedValue(account('alice'))
     api.get.mockReset().mockResolvedValue(onlineGet)
-    api.put.mockReset().mockResolvedValue({ status: 200 })
+    api.patch.mockReset().mockResolvedValue({ status: 200 })
     connection = { onLine: true }
     vi.stubGlobal('navigator', connection)
     const storage = new Map()
@@ -58,7 +58,7 @@ describe('library settings', () => {
     expect(store.library).toMatchObject({ showShelves: false, readBooksCount: 7, showUnreadBooks: true })
     expect(JSON.parse(localStorage.getItem(storageKey('alice'))).library).toEqual(store.library)
     await vi.advanceTimersByTimeAsync(800)
-    expect(api.put).not.toHaveBeenCalled()
+    expect(api.patch).not.toHaveBeenCalled()
   })
 
   it('saves changes locally and batches nearby edits into one request', async () => {
@@ -71,11 +71,11 @@ describe('library settings', () => {
 
     expect(JSON.parse(localStorage.getItem(storageKey('alice'))).pending).toEqual({ readingBooksCount: 15 })
     await vi.advanceTimersByTimeAsync(799)
-    expect(api.put).not.toHaveBeenCalled()
+    expect(api.patch).not.toHaveBeenCalled()
 
     await vi.advanceTimersByTimeAsync(1)
-    expect(api.put).toHaveBeenCalledExactlyOnceWith('/api/account/settings', {
-      library: expect.objectContaining({ readingBooksCount: 15 }),
+    expect(api.patch).toHaveBeenCalledExactlyOnceWith('/api/account/settings', {
+      library: { readingBooksCount: 15 },
     }, expect.objectContaining({ headers: { Authorization: 'Bearer alice-token' } }))
     expect(store.dirty).toBe(false)
   })
@@ -92,15 +92,15 @@ describe('library settings', () => {
     await store.initialize()
     expect(store.library.readBooksCount).toBe(15)
     expect(store.dirty).toBe(true)
-    expect(api.put).not.toHaveBeenCalled()
+    expect(api.patch).not.toHaveBeenCalled()
 
     api.get.mockResolvedValueOnce({ data: { library: { readBooksCount: 8, showShelves: false } } })
     connection.onLine = true
     window.dispatchEvent(new Event('online'))
     await vi.advanceTimersByTimeAsync(0)
 
-    expect(api.put).toHaveBeenCalledWith('/api/account/settings', {
-      library: expect.objectContaining({ readBooksCount: 15, showShelves: false }),
+    expect(api.patch).toHaveBeenCalledWith('/api/account/settings', {
+      library: { readBooksCount: 15 },
     }, expect.any(Object))
     expect(JSON.parse(localStorage.getItem(storageKey('alice'))).pending).toEqual({})
   })
@@ -119,7 +119,7 @@ describe('library settings', () => {
     window.dispatchEvent(new Event('online'))
     await vi.advanceTimersByTimeAsync(800)
 
-    expect(api.put).not.toHaveBeenCalled()
+    expect(api.patch).not.toHaveBeenCalled()
     expect(JSON.parse(localStorage.getItem(storageKey('alice'))).pending).toEqual({ readBooksCount: 15 })
     expect(localStorage.getItem(storageKey('bob'))).toBeNull()
   })
@@ -128,10 +128,10 @@ describe('library settings', () => {
     const store = useSettingsStore(pinia)
     await store.initialize()
     let completeWrite
-    api.put.mockReturnValueOnce(new Promise(resolve => { completeWrite = resolve }))
+    api.patch.mockReturnValueOnce(new Promise(resolve => { completeWrite = resolve }))
     store.library.readBooksCount = 15
     await vi.advanceTimersByTimeAsync(800)
-    const request = api.put.mock.calls[0][2]
+    const request = api.patch.mock.calls[0][2]
 
     const changeAccount = oidc.events.addUserLoaded.mock.calls[0][0]
     api.get.mockResolvedValueOnce({ data: { library: { readBooksCount: 9 } } })
@@ -150,7 +150,7 @@ describe('library settings', () => {
     await store.initialize()
     store.library.booksView = 'list'
     await vi.advanceTimersByTimeAsync(800)
-    expect(api.put).toHaveBeenCalledWith('/api/account/settings',
+    expect(api.patch).toHaveBeenCalledWith('/api/account/settings',
       expect.objectContaining({ library: expect.objectContaining({ booksView: 'list' }) }), expect.any(Object))
     expect(JSON.parse(localStorage.getItem(storageKey('alice'))).library.booksView).toBe('list')
     const changeAccount = oidc.events.addUserLoaded.mock.calls[0][0]

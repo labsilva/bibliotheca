@@ -26,6 +26,7 @@ Use the .NET target in the project files and the Node version in `.node-version`
 | Frontend from `src/Bibliotheca.Frontend` | `npm ci` if dependencies are missing, then `npm test` |
 | Frontend coverage | `npm run test:coverage` |
 | PWA and browser behaviour | `npx playwright install chromium` if needed, then `npm run test:e2e` |
+| PWA and real API smoke | Build the backend in Debug, then run `npm run test:smoke` from `src/Bibliotheca.Frontend`. It starts the API with a temporary SQLite database and development-only ephemeral OIDC keys. |
 
 Choose checks based on the affected layers and the issue's acceptance criteria. For external providers, use fixtures in automated tests and report separately what was verified with a live credential. Keep provider credentials in local or deployment secret configuration.
 

@@ -16,11 +16,22 @@ installAuthGuard(router)
 
 /* Font Awesome */
 import { library } from '@fortawesome/fontawesome-svg-core'
-import { fas } from '@fortawesome/free-solid-svg-icons'
-import { far } from '@fortawesome/free-regular-svg-icons'
-import { fab } from '@fortawesome/free-brands-svg-icons'
+import {
+  faArrowLeft, faBarcode, faBars, faBook, faCamera, faCircleCheck, faCloudArrowUp,
+  faDatabase, faDownload, faEllipsisVertical, faFeatherPointed, faFolderOpen, faGear,
+  faHeart, faHouse, faIcons, faList, faListOl, faPeopleGroup, faPlus, faRefresh,
+  faSearch, faSitemap, faSwatchbook, faTableList, faTag, faTags, faTrash,
+  faTriangleExclamation, faUpload, faUser, faUserPlus, faUsers, faXmark,
+} from '@fortawesome/free-solid-svg-icons'
+import { faIdBadge, faUser as faRegularUser } from '@fortawesome/free-regular-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-library.add(fas, far, fab)
+library.add(
+  faArrowLeft, faBarcode, faBars, faBook, faCamera, faCircleCheck, faCloudArrowUp,
+  faDatabase, faDownload, faEllipsisVertical, faFeatherPointed, faFolderOpen, faGear,
+  faHeart, faHouse, faIcons, faList, faListOl, faPeopleGroup, faPlus, faRefresh,
+  faSearch, faSitemap, faSwatchbook, faTableList, faTag, faTags, faTrash,
+  faTriangleExclamation, faUpload, faUser, faUserPlus, faUsers, faXmark, faIdBadge, faRegularUser,
+)
 
 const app = createApp(App)
 app.use(createPinia())

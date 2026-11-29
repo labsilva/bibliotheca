@@ -1,4 +1,4 @@
-using static Bibliotheca.Backend.Tests.TestDatabase;
+﻿using static Bibliotheca.Backend.Tests.TestDatabase;
 using System.Security.Claims;
 using Bibliotheca.Backend.Controllers;
 using Bibliotheca.Backend.Data;
@@ -25,9 +25,9 @@ public class CatalogueTests
 
         var details = Assert.IsType<BooksController.BookDetailsViewModel>(Assert.IsType<OkObjectResult>(response).Value);
         Assert.Equal(book.BookId, details.Book.BookId);
-        var personal = Assert.IsType<UserBook>(details.UserBook);
+        var personal = Assert.IsType<BooksController.ReaderBookDetails>(details.UserBook);
         Assert.Equal(alice.Comments, personal.Comments);
-        Assert.Equal(alice.Shelve.ShelveName, Assert.Single(Assert.IsType<Shelve[]>(details.Shelves)).ShelveName);
+        Assert.Equal(alice.Shelve.ShelveName, Assert.Single(details.Shelves).ShelveName);
         Assert.NotEqual(bob.Comments, personal.Comments);
         Assert.IsType<NotFoundResult>(await controller.DetailsAsync(db, book.BookId + 1, default));
     }
@@ -229,6 +229,11 @@ public class CatalogueTests
 
         var updated = await service.ExecuteAsync(ImportedBook("9780140328721", "Adventure", "140"));
         db.ChangeTracker.Clear();
+        await service.ExecuteAsync(new StoreFetchedBookArgs
+        {
+            Book = new FetchedBook { Isbn = "0-140-32872-6", Title = "Matilda", Url = "https://example.invalid", Success = true }
+        });
+        db.ChangeTracker.Clear();
 
         var book = await db.Books.Include(row => row.Authors).Include(row => row.Genres)
             .Include(row => row.Publisher).Include(row => row.Collection).Include(row => row.BookCover)
@@ -241,6 +246,7 @@ public class CatalogueTests
         Assert.Equal(new[] { "Adventure", "Fantasy" }, book.Genres!.Select(genre => genre.Genre).Order());
         Assert.Equal("Test publisher", book.Publisher!.Name);
         Assert.Equal("Test collection", book.Collection!.Name);
+        Assert.Equal("140", book.AdditionalData!["pages"].ToString());
         Assert.Equal(new byte[] { 140 }, book.BookCover!.Cover);
         Assert.Equal("https://example.invalid/140.png", Assert.Single(book.ExternalLinks, link => link.Notes == "Book cover").Url);
         Assert.Equal(1, await db.Authors.CountAsync());

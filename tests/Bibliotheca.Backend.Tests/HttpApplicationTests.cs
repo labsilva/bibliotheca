@@ -623,6 +623,17 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal(HttpStatusCode.OK, authenticatedHub.StatusCode);
             using var settings = await apiClient.GetAsync("/api/account/settings");
             Assert.Equal(HttpStatusCode.OK, settings.StatusCode);
+            using var firstPatch = await apiClient.PatchAsJsonAsync("/api/account/settings", new { library = new { showShelves = false } });
+            Assert.Equal(HttpStatusCode.OK, firstPatch.StatusCode);
+            using var secondPatch = await apiClient.PatchAsJsonAsync("/api/account/settings", new { library = new { readingBooksCount = 15 } });
+            Assert.Equal(HttpStatusCode.OK, secondPatch.StatusCode);
+            using var invalidPatch = await apiClient.PatchAsJsonAsync("/api/account/settings", new { library = new { readingBooksCount = 100 } });
+            Assert.Equal(HttpStatusCode.BadRequest, invalidPatch.StatusCode);
+            var savedSettings = await apiClient.GetFromJsonAsync<string>("/api/account/settings");
+            using var preferences = JsonDocument.Parse(savedSettings!);
+            var library = preferences.RootElement.GetProperty("library");
+            Assert.False(library.GetProperty("showShelves").GetBoolean());
+            Assert.Equal(15, library.GetProperty("readingBooksCount").GetInt32());
             var profile = await apiClient.GetFromJsonAsync<JsonElement>("/connect/userinfo");
             Assert.Equal("alice", profile.GetProperty("sub").GetString());
             Assert.Equal("alice@example.invalid", profile.GetProperty("email").GetString());
@@ -974,6 +985,40 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
                     Assert.Equal(interrupted.Id, status.Id);
                     Assert.Equal(2, status.Succeeded);
                     Assert.Equal(remainingIsbn, (await database.Books.SingleAsync(deadline.Token)).Isbn);
+                    break;
+                }
+                await Task.Delay(100, deadline.Token);
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ImportWithDeletedShelfDoesNotLeaveABookBehind()
+    {
+        var directory = Directory.CreateTempSubdirectory("bibliotheca-import-transaction-");
+        try
+        {
+            await using var factory = CreateFactory(directory);
+            using var scope = factory.Services.CreateScope();
+            var database = scope.ServiceProvider.GetRequiredService<BibliothecaDbContext>();
+            var request = new BookImport { Owner = "alice", Isbns = ["9780140328721"], Total = 1, ShelfId = 999 };
+            database.BookImports.Add(request);
+            await database.SaveChangesAsync();
+            scope.ServiceProvider.GetRequiredService<BookImportSignal>().Notify();
+
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            while (true)
+            {
+                var result = await database.BookImports.AsNoTracking().SingleAsync(deadline.Token);
+                if (result.CompletedAtUtc.HasValue)
+                {
+                    Assert.Equal(1, result.Failed);
+                    Assert.Empty(await database.Books.ToArrayAsync(deadline.Token));
+                    Assert.Equal("The destination shelf no longer exists.", Assert.Single(result.IsbnFailureReasons));
                     break;
                 }
                 await Task.Delay(100, deadline.Token);

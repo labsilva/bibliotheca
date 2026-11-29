@@ -30,7 +30,10 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
         items: [
           {
             externalId: 'OL1M', title: 'Matilda', author: 'Roald Dahl', language: 'eng', publisher: 'Puffin', year: 1988,
-            sources: [{ providerId: 'openLibrary', externalId: 'OL1M', name: 'Open Library', url: 'https://openlibrary.org/books/OL1M' }],
+            sources: [
+              { providerId: 'openLibrary', externalId: 'OL1M', name: 'Open Library', url: 'https://openlibrary.org/books/OL1M' },
+              { providerId: 'wook', externalId: 'livro/matilda/42', name: 'Wook' },
+            ],
           },
           {
             externalId: 'OL2M', title: 'Matilda (English edition)', bookId: 42,
@@ -41,7 +44,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     })
     await page.route('**/api/library/shelves', route => route.fulfill({ json: { shelves: [{ shelveId: 1, shelve: 'Favorites' }] } }))
     await page.route('**/api/external-editions/import', route => {
-      expect(route.request().postDataJSON()).toEqual({ providerId: 'openLibrary', externalId: 'OL1M', shelfId: 1 })
+      expect(route.request().postDataJSON()).toEqual({ providerId: 'wook', externalId: 'livro/matilda/42', shelfId: 1 })
       return route.fulfill({ status: 202, json: { status: 'queued' } })
     })
     await page.goto('/dashboard')
@@ -56,6 +59,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     await expect(dialog.getByRole('link', { name: 'Open Library' })).toHaveAttribute('href', 'https://openlibrary.org/books/OL1M')
     await expect(dialog.getByRole('link', { name: 'Open book' })).toHaveAttribute('href', '/books/42')
     await dialog.getByRole('button', { name: 'Choose edition' }).press('Enter')
+    await dialog.getByLabel('Import source').selectOption({ label: 'Wook' })
     await dialog.getByLabel('Destination shelf').selectOption('1')
     await dialog.getByRole('button', { name: 'Add edition' }).press('Enter')
     await expect(page.getByText('Book queued for import.')).toBeVisible()
@@ -294,7 +298,7 @@ test('offline settings survive a reload, stay with their account and sync when b
   await expect(input).toHaveValue('11')
 
   const synced = page.waitForResponse(response =>
-    response.url().endsWith('/api/account/settings') && response.request().method() === 'PUT',
+    response.url().endsWith('/api/account/settings') && response.request().method() === 'PATCH',
   )
   await context.setOffline(false)
   const response = await synced

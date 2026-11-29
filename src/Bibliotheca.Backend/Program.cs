@@ -1,4 +1,4 @@
-using Bibliotheca.Backend.Authorization;
+﻿using Bibliotheca.Backend.Authorization;
 using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Extractors;
 using Microsoft.AspNetCore.Authorization;
@@ -57,6 +57,7 @@ public class Program
 
         // Add services to the container.
         builder.Services.AddControllersWithViews();
+        builder.Services.AddProblemDetails();
         builder.Services.AddOptions<ExternalEditionSearchOptions>()
             .BindConfiguration(ExternalEditionSearchOptions.SectionName)
             .Validate(options => options.IsValid(), "External edition search limits are out of range.")
@@ -203,7 +204,10 @@ public class Program
                 if (development)
                 {
                     options.UseAspNetCore().DisableTransportSecurityRequirement();
-                    options.AddDevelopmentEncryptionCertificate().AddDevelopmentSigningCertificate();
+                    if (auth.GetValue<bool>("UseEphemeralDevelopmentKeys"))
+                        options.AddEphemeralEncryptionKey().AddEphemeralSigningKey();
+                    else
+                        options.AddDevelopmentEncryptionCertificate().AddDevelopmentSigningCertificate();
                 }
                 else
                 {
@@ -309,7 +313,10 @@ public class Program
         {
             app.UseForwardedHeaders();
             if (!development)
+            {
+                app.UseExceptionHandler();
                 app.UseHsts();
+            }
             app.UseHttpsRedirection();
             app.UseRouting();
             app.UseCors("default");

@@ -1,0 +1,7 @@
+<RunSettings>
+  <RunConfiguration>
+    <EnvironmentVariables>
+      <Authentication__UseEphemeralDevelopmentKeys>true</Authentication__UseEphemeralDevelopmentKeys>
+    </EnvironmentVariables>
+  </RunConfiguration>
+</RunSettings>

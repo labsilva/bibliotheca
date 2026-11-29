@@ -10,9 +10,12 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using OpenIddict.Abstractions;
+using System.ComponentModel.DataAnnotations;
 using System.Security.Claims;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace Bibliotheca.Backend.Controllers;
 
@@ -221,4 +224,55 @@ public class AccountController : Controller
         await context.SaveChangesAsync(cancellationToken);
         return Ok();
     }
+
+    [HttpPatch("/api/account/settings")]
+    [Authorize]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> PatchUserSettingsAsync(
+        [FromServices] BibliothecaDbContext context,
+        [FromBody] PatchSettingsRequest? request,
+        CancellationToken cancellationToken)
+    {
+        if (request?.Library is null)
+            ModelState.TryAddModelError("library", "Provide library settings to update.");
+        if (!ModelState.IsValid)
+            return ValidationProblem(ModelState);
+
+        await using var transaction = await context.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable, cancellationToken);
+        var username = User.GetUsername();
+        var user = await context.Users.AsTracking().SingleAsync(item => item.Name == username, cancellationToken);
+        var settings = string.IsNullOrWhiteSpace(user.Settings)
+            ? new JsonObject() : JsonNode.Parse(user.Settings) as JsonObject ?? new JsonObject();
+        if (settings["library"] is not JsonObject)
+            settings["library"] = new JsonObject();
+        var library = (JsonObject)settings["library"]!;
+        var changes = JsonSerializer.SerializeToNode(request!.Library, SettingsPatchJson)!.AsObject();
+        foreach (var (key, value) in changes)
+            library[key] = value?.DeepClone();
+
+        user.Settings = settings.ToJsonString();
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return Ok();
+    }
+
+    private static readonly JsonSerializerOptions SettingsPatchJson = new(JsonSerializerDefaults.Web)
+    {
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull
+    };
+
+    /// <summary>Partial settings update. Omitted properties retain their saved values.</summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record PatchSettingsRequest(LibrarySettingsPatch? Library);
+
+    /// <summary>User preferences supported by the personal library.</summary>
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    public sealed record LibrarySettingsPatch(
+        [RegularExpression("^(carousel|list)$")] string? BooksView,
+        bool? ShowReadingBooks, [Range(4, 32)] int? ReadingBooksCount,
+        bool? ShowUnreadBooks, [Range(4, 32)] int? UnreadBooksCount,
+        bool? ShowReadBooks, [Range(4, 32)] int? ReadBooksCount,
+        bool? ShowShelves);
 }

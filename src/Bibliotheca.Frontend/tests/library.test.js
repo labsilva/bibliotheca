@@ -17,7 +17,7 @@ vi.mock('@/auth/oidc', () => ({
   },
 }))
 
-vi.mock('@/lib/http.js', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }))
+vi.mock('@/lib/http.js', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
 vi.mock('@/lib/getApiBase', () => ({ getApiBase: () => '/backend' }))
 enableAutoUnmount(afterEach)
 
@@ -111,7 +111,7 @@ it('waits for server preferences and refetches only the section whose limit chan
     if (endpoint === '/api/library/shelves') return { data: { shelves: [] } }
     throw Error('Unexpected API endpoint ' + endpoint)
   })
-  api.put.mockResolvedValue({ status: 200 })
+  api.patch.mockResolvedValue({ status: 200 })
   const pinia = createPinia()
   const wrapper = mount(LibraryDetails, {
     global: { plugins: [pinia], stubs: { BookCarousel: true } },

@@ -63,10 +63,12 @@ public class FetchController : Controller
     public async Task<IActionResult> ProcessExisting(
         [FromServices]IEnumerable<ICoverFetcher> coverFetchers,
         [FromServices]StoreFetchedBookService storeFetchedBookService,
-        [FromServices]WookBookFetcher wookBookFetcher,
+        [FromServices] WookBookFetcher? wookBookFetcher,
         [FromServices]IOptions<FetcherOptions>fetcherOptions,
         CancellationToken cancellationToken)
     {
+        if (wookBookFetcher is null)
+            return NotFound();
         var results = new Dictionary<string, bool>(100);
         if (!Directory.Exists(fetcherOptions.Value.TempFilesSaveLocation))
             return Ok(results);

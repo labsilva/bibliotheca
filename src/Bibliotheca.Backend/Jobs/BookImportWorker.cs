@@ -50,70 +50,80 @@ public sealed class BookImportWorker(
         }
 
         var edition = import.SelectedEdition;
-        var isbn = edition is null ? import.Isbns[import.Succeeded + import.Failed] : EditionIsbn.Normalize(edition.Isbn);
-        (int? BookId, string Title)? book = null;
+        var position = import.Succeeded + import.Failed;
+        var isbn = edition is null ? import.Isbns[position] : EditionIsbn.Normalize(edition.Isbn);
+        var persistence = scope.ServiceProvider.GetRequiredService<StoreFetchedBookService>();
+        var editions = scope.ServiceProvider.GetRequiredService<StoreExternalEdition>();
+        (int BookId, string Title)? book = null;
         try
         {
+            StoreFetchedBookArgs prepared;
             if (edition is null)
             {
                 IsbnImportMetrics.Queue.Record((DateTime.UtcNow - import.CreatedAtUtc).TotalMilliseconds);
-                await using var jobScope = scopeFactory.CreateAsyncScope();
-                var job = jobScope.ServiceProvider.GetRequiredService<FetchBookJob>();
-                var fetched = await job.FetchBookAsync(isbn!, cancellationToken);
-                if (import.ShelfId is { } shelfId)
-                {
-                    var store = scope.ServiceProvider.GetRequiredService<StoreExternalEdition>();
-                    var shelf = await store.FindShelfAsync(import.Owner, shelfId, cancellationToken)
-                        ?? throw new BookImportException("The destination shelf no longer exists.");
-                    var stored = await database.Books.SingleAsync(row => row.BookId == fetched.BookId, cancellationToken);
-                    await store.AssignShelfAsync(stored, shelf, cancellationToken);
-                }
-                book = fetched;
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                deadline.CancelAfter(TimeSpan.FromSeconds(90));
+                prepared = await scope.ServiceProvider.GetRequiredService<FetchBookJob>()
+                    .FetchAsync(isbn!, deadline.Token).WaitAsync(deadline.Token);
             }
             else
             {
-                var store = scope.ServiceProvider.GetRequiredService<StoreExternalEdition>();
-                await using var transaction = await database.Database.BeginTransactionAsync(
-                    System.Data.IsolationLevel.Serializable, cancellationToken);
-                await database.Entry(import).ReloadAsync(cancellationToken);
-                if (import.CompletedAtUtc.HasValue)
-                    return true;
-                var shelf = import.ShelfId is { } id ? await store.FindShelfAsync(import.Owner, id, cancellationToken) : null;
-                if (import.ShelfId.HasValue && shelf is null)
-                    throw new InvalidOperationException("The destination shelf no longer exists.");
+                prepared = new StoreFetchedBookArgs { Book = edition.ToFetchedBook() };
+            }
+            await persistence.PrepareProfilesAsync(prepared, cancellationToken);
 
-                var stored = await store.StoreAsync(import.EditionProviderId!, edition, shelf, cancellationToken);
+            await using var transaction = await database.Database.BeginTransactionAsync(
+                System.Data.IsolationLevel.Serializable, cancellationToken);
+            await database.Entry(import).ReloadAsync(cancellationToken);
+            if (!IsCurrent()) return true;
+            var shelf = import.ShelfId is { } shelfId ? await editions.FindShelfAsync(import.Owner, shelfId, cancellationToken) : null;
+            if (import.ShelfId.HasValue && shelf is null)
+                throw new BookImportException("The destination shelf no longer exists.");
+
+            Book stored;
+            if (edition is null)
+            {
+                stored = await persistence.ApplyAsync(prepared, cancellationToken);
+                if (shelf is not null)
+                    await editions.AssignShelfAsync(stored, shelf, cancellationToken);
+            }
+            else
+            {
+                stored = await editions.StoreAsync(import.EditionProviderId!, edition, prepared, shelf, cancellationToken);
                 await database.SaveChangesAsync(cancellationToken);
                 import.ResultBookId = stored.BookId;
-                import.Succeeded++;
-                import.CompletedAtUtc = DateTime.UtcNow;
-                await database.SaveChangesAsync(cancellationToken);
-                await transaction.CommitAsync(cancellationToken);
-                book = (stored.BookId, stored.Title);
             }
-            cancellationToken.ThrowIfCancellationRequested();
-            if (edition is null)
-                import.Succeeded++;
+            import.Succeeded++;
+            CompleteIfFinished();
+            await database.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            book = (stored.BookId, stored.Title);
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             logger.LogError(exception, "Import {ImportId} failed", import.Id);
             var importId = import.Id;
             database.ChangeTracker.Clear();
+            await using var transaction = await database.Database.BeginTransactionAsync(
+                System.Data.IsolationLevel.Serializable, cancellationToken);
             import = await database.BookImports.AsTracking().SingleAsync(row => row.Id == importId, cancellationToken);
+            if (!IsCurrent()) return true;
             if (edition is null)
             {
-                import.IsbnFailurePositions = [.. import.IsbnFailurePositions, import.Succeeded + import.Failed];
-                import.IsbnFailureReasons = [.. import.IsbnFailureReasons, exception is BookImportException
-                    ? exception.Message : "Could not import this ISBN."];
+                import.IsbnFailurePositions = [.. import.IsbnFailurePositions, position];
+                import.IsbnFailureReasons = [.. import.IsbnFailureReasons, exception switch
+                {
+                    BookImportException or BookMetadataProvidersUnavailableException => exception.Message,
+                    OperationCanceledException => "Provider request timed out.",
+                    _ => "Could not import this ISBN."
+                }];
             }
-            book = null;
             import.Failed++;
+            CompleteIfFinished();
+            await database.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
 
-        if (import.CompletedAtUtc is null && import.Succeeded + import.Failed == import.Total)
-            import.CompletedAtUtc = DateTime.UtcNow;
-        await database.SaveChangesAsync(cancellationToken);
         try
         {
             await notifications.SendAsync(import.Owner,
@@ -126,5 +136,13 @@ public sealed class BookImportWorker(
         }
 
         return true;
+
+        bool IsCurrent() => import.CompletedAtUtc is null && import.Succeeded + import.Failed == position;
+
+        void CompleteIfFinished()
+        {
+            if (import.Succeeded + import.Failed == import.Total)
+                import.CompletedAtUtc = DateTime.UtcNow;
+        }
     }
 }

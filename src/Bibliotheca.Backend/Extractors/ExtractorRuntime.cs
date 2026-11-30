@@ -68,17 +68,31 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
             (json, session) => ExtractorResult.Parse(json, isbn, session.Source, session.Cover), token, logger,
             ExtractorExecutionPolicy.Default, null, null);
 
-    private static async Task<T?> RunInBrowserAsync<T>(IBrowser browser, HttpClient client,
+    internal static Task<ExtractorResult?> RunNativeFixtureAsync(IBrowser browser, Uri proxy,
+        ExtractorDefinition definition, string isbn, CancellationToken token)
+    {
+        if (!proxy.IsAbsoluteUri || proxy.Scheme != Uri.UriSchemeHttp || proxy.Host != "127.0.0.1" ||
+            proxy.IsDefaultPort || proxy.PathAndQuery != "/" || proxy.Fragment.Length != 0 || proxy.UserInfo.Length != 0 ||
+            definition.Manifest.NavigationOrigins is not [ExtractorSession.NativeFixtureOrigin])
+            throw new InvalidDataException("Native fixtures require the reserved catalogue origin and a loopback proxy.");
+
+        return RunInBrowserAsync(browser, null, definition, "metadata", isbn,
+            (json, session) => ExtractorResult.Parse(json, isbn, session.Source, null), token, null,
+            ExtractorExecutionPolicy.Default, null, null, proxy);
+    }
+
+    private static async Task<T?> RunInBrowserAsync<T>(IBrowser browser, HttpClient? client,
         ExtractorDefinition definition, string operation, string input, Func<string, ExtractorSession, T?> parse,
         CancellationToken token, ILogger? logger, ExtractorExecutionPolicy policy, string? diagnosticsRoot,
-        string? diagnosticsDirectory) where T : class
+        string? diagnosticsDirectory, Uri? fixtureProxy = null) where T : class
     {
         token.ThrowIfCancellationRequested();
         var context = await browser.NewContextAsync(new()
         {
             JavaScriptEnabled = true,
             ServiceWorkers = ServiceWorkerPolicy.Block,
-            Offline = true,
+            Offline = fixtureProxy is null,
+            Proxy = fixtureProxy is null ? null : new Proxy { Server = fixtureProxy.GetLeftPart(UriPartial.Authority) },
             AcceptDownloads = false
         });
         using var sessionStop = CancellationTokenSource.CreateLinkedTokenSource(token);

@@ -4,9 +4,11 @@ using Microsoft.Playwright;
 
 namespace Bibliotheca.Backend.Extractors;
 
-internal sealed class ExtractorSession(IBrowserContext context, IPage page, HttpClient client,
+internal sealed class ExtractorSession(IBrowserContext context, IPage page, HttpClient? client,
     ExtractorManifest manifest, string operation, CancellationToken token, ILogger? logger, ExtractorExecutionPolicy policy)
 {
+    internal const string NativeFixtureOrigin = "http://catalogue.fixture.invalid";
+
     internal const string HostBindings = """
         goto: async url => parse(await call("goto", url, "")),
         fill: async (selector, value) => parse(await call("fill", selector, value)),
@@ -40,7 +42,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         {
             if (!sourceCommitted || source is null ||
                 !Uri.TryCreate(page.Url, UriKind.Absolute, out var current) ||
-                !ExtractorDefinition.Allows(current, manifest.NavigationOrigins) ||
+                !AllowsNavigation(current) ||
                 current.GetLeftPart(UriPartial.Authority) != source.GetLeftPart(UriPartial.Authority))
                 return null;
             return sourceRequestUrl == page.Url ? source : current;
@@ -53,6 +55,11 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
 
     public Task ConfigureBrowserAsync()
     {
+        if (client is null)
+            return context.RouteAsync("**/*", route =>
+                Uri.TryCreate(route.Request.Url, UriKind.Absolute, out var url) && AllowsNavigation(url)
+                    ? route.ContinueAsync() : route.AbortAsync());
+
         page.FrameNavigated += (_, frame) =>
         {
             if (frame == page.MainFrame && frame.Url == sourceRequestUrl)
@@ -107,7 +114,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
             var explicitNavigation = mainNavigation && request.Method == "GET" && requestedNavigation == url;
             var response = mainNavigation && canonicalResponse is { } cached && cached.Url == url
                 ? cached
-                : await ExtractorTransport.SendAsync(client, url, origins,
+                : await ExtractorTransport.SendAsync(client!, url, origins,
                     downloadingCover ? policy.CoverBytes : policy.ResponseBytes,
                     new HttpMethod(request.Method), request.PostDataBuffer, headers, token,
                     sameOriginRedirects: true, rejectRedirects: downloadingCover, canonicalNavigation: explicitNavigation, requestGate: requestGate);
@@ -210,7 +217,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         {
             case "goto":
                 var destination = Resolve(input);
-                if (!ExtractorDefinition.Allows(destination, manifest.NavigationOrigins))
+                if (!AllowsNavigation(destination))
                 {
                     logger?.LogWarning("Extractor {ExtractorId} {Operation} blocked navigation origin {Host}",
                         manifest.Id, operation, destination.IdnHost);
@@ -277,12 +284,32 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         }
     }
 
+    private bool AllowsNavigation(Uri uri) =>
+        client is null ? uri.UserInfo.Length == 0 && uri.GetLeftPart(UriPartial.Authority) == NativeFixtureOrigin :
+            ExtractorDefinition.Allows(uri, manifest.NavigationOrigins);
+
     private async Task<string> NavigateAsync(Uri destination)
     {
         requestedNavigation = destination;
         try
         {
             var navigation = await page.GotoAsync(destination.AbsoluteUri, new() { WaitUntil = WaitUntilState.DOMContentLoaded });
+            if (client is null)
+            {
+                source = null;
+                sourceCommitted = false;
+                RequestFailure = navigation is { Status: >= 400 and not (404 or 410) }
+                    ? new HttpRequestException("Extractor fixture navigation failed.", null, (System.Net.HttpStatusCode)navigation.Status)
+                    : null;
+                if (navigation is { Status: >= 200 and < 300 } &&
+                    Uri.TryCreate(page.Url, UriKind.Absolute, out var current) && AllowsNavigation(current))
+                {
+                    source = current;
+                    sourceRequestUrl = page.Url;
+                    sourceCommitted = true;
+                    Visited.TryAdd(current, 0);
+                }
+            }
             if (canonicalResponse is { } canonical)
             {
                 requestedNavigation = null;

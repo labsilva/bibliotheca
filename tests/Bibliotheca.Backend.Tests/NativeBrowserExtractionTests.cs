@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Text.Json;
 using System.Net;
 using Bibliotheca.Backend.Extractors;
 using Microsoft.AspNetCore.Builder;
@@ -69,46 +68,33 @@ public sealed class NativeBrowserExtractionTests
         await fixture.StartAsync(token);
 
         using var playwright = await Playwright.CreateAsync();
-        await using var browser = await playwright.Chromium.LaunchAsync(new()
-        {
-            Proxy = new() { Server = Assert.Single(fixture.Urls) }
-        });
-        await using var browserContext = await browser.NewContextAsync(new()
-        {
-            ServiceWorkers = ServiceWorkerPolicy.Block,
-            AcceptDownloads = false
-        });
-        var page = await browserContext.NewPageAsync();
-        const string bindings = """
-            goto: async url => parse(await call("goto", url, "")),
-            text: async selector => parse(await call("text", selector, ""))
-            """;
-        var result = await JintExtractorExecutor.EvaluateAsync("""
-            async function extract(host) {
-                const url = await host.goto("http://catalogue.fixture.invalid/search");
-                return { url, title: (await host.text("h1"))[0] };
+        await using var browser = await playwright.Chromium.LaunchAsync();
+        var proxy = new Uri(Assert.Single(fixture.Urls));
+        const string isbn = "9780140328721";
+        var manifest = new ExtractorManifest("native-fixture", 1, "extract.js", ["metadata"], [CatalogueOrigin], []);
+        var definition = new ExtractorDefinition(manifest, """
+            async function extract(host, operation, isbn) {
+                if (!await host.goto("http://catalogue.fixture.invalid/search")) return null;
+                return { isbn, title: (await host.text("h1"))[0] };
             }
-            """, "editionSearch", "fixture", async (method, input, _) =>
-        {
-            if (method == "text")
-                return JsonSerializer.Serialize(await page.Locator(input).AllTextContentsAsync());
-            if (method != "goto" || input != CatalogueOrigin + "/search")
-                throw new InvalidOperationException("Unexpected fixture host call.");
-
-            var response = await page.GotoAsync(input, new() { WaitUntil = WaitUntilState.DOMContentLoaded });
-            Assert.Equal(StatusCodes.Status200OK, response?.Status);
-            return JsonSerializer.Serialize(page.Url);
-        }, token, hostBindings: bindings);
-
-        using var edition = JsonDocument.Parse(result);
-        Assert.Equal(CatalogueOrigin + "/edition", edition.RootElement.GetProperty("url").GetString());
-        Assert.Equal("Fixture edition", edition.RootElement.GetProperty("title").GetString());
+            """, 6);
+        var edition = await ExtractorRuntime.RunNativeFixtureAsync(browser, proxy, definition, isbn, token);
+        Assert.NotNull(edition);
+        Assert.Equal(CatalogueOrigin + "/edition", edition.Source.AbsoluteUri);
+        Assert.Equal("Fixture edition", edition.Title);
         Assert.Contains(accepted, request => request.Path == "/search" && request.Cookie == "");
         Assert.Contains(accepted, request => request.Path == "/edition" &&
             request.Cookie == "fixture-session=ok" && request.UserAgent.Contains("Chrome/", StringComparison.Ordinal));
 
-        var blocked = await page.GotoAsync(CatalogueOrigin + "/leaves-catalogue");
-        Assert.Equal(StatusCodes.Status403Forbidden, blocked?.Status);
+        var redirected = definition with { Script = """
+            async function extract(host) {
+                await host.goto("http://catalogue.fixture.invalid/leaves-catalogue");
+                return null;
+            }
+            """ };
+        var blocked = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            ExtractorRuntime.RunNativeFixtureAsync(browser, proxy, redirected, isbn, token));
+        Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
         Assert.Contains(BlockedOrigin + "/edition", rejected);
         Assert.Equal(1, accepted.Count(request => request.Path == "/edition"));
     }

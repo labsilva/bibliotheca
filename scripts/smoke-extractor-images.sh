@@ -60,6 +60,8 @@ for directory in "$combined" "$split"; do
             --mount "type=bind,source=$directory,target=/deployment" "$app_image" setup "$app_image"
 done
 cp "$repo/docker-compose.yml" "$split/"
+mkdir -p "$split/docker/playwright"
+cp "$split/seccomp.json" "$split/docker/playwright/seccomp.json"
 sudo chown -R 1654:1654 "$split/"{data,temp,cert,secrets}
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=localhost' \
     -addext 'subjectAltName=DNS:localhost' -keyout "$fixture/tls.key" -out "$fixture/tls.pem" 2>/dev/null

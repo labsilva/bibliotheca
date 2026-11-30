@@ -40,7 +40,9 @@ COPY docker/app/configure.mjs docker/app/env.example docker/app/appsettings.exam
 COPY docker/web/runtime-config.mjs /opt/bibliotheca/setup/docker/web/
 COPY docker/playwright/seccomp.json /opt/bibliotheca/setup/docker/playwright/
 COPY docker/app/entrypoint.sh docker/app/health.sh docker/app/nginx.conf /opt/bibliotheca/
-RUN sed -i 's/\r$//' /opt/bibliotheca/*.sh && chmod +x /opt/bibliotheca/*.sh
+RUN sed -i 's/\r$//' /opt/bibliotheca/*.sh \
+    && chmod +x /opt/bibliotheca/*.sh \
+    && chmod 0755 /app/.playwright/node/linux-*/node
 RUN groupadd --gid 1654 app && useradd --uid 1654 --gid app --no-create-home app
 USER app
 EXPOSE 8900 8901

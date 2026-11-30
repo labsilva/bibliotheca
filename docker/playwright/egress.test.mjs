@@ -10,12 +10,39 @@ test('rejects loopback, private, metadata, link-local, transition and reserved a
   assert.equal(publicIPv4('8.8.8.8'), true)
 })
 
-async function tunnel(proxy) {
+async function tunnel(proxy, hostname = 'www.wook.pt', scope) {
   const client = net.connect({ host: '127.0.0.1', port: proxy.address().port })
   await once(client, 'connect')
-  client.write('CONNECT www.wook.pt:443 HTTP/1.1\r\nHost: www.wook.pt:443\r\n\r\n')
+  const authorization = scope
+    ? `Proxy-Authorization: Basic ${Buffer.from(`extractor:${Buffer.from(scope).toString('base64url')}`).toString('base64')}\r\n` : ''
+  client.write(`CONNECT ${hostname}:443 HTTP/1.1\r\nHost: ${hostname}:443\r\n${authorization}\r\n`)
   return client
 }
+
+test('checks the browser context scope before DNS or an upstream connection', async () => {
+  const resolved = []
+  const proxy = await startEgress('127.0.0.1', { port: 0, scoped: true,
+    resolve: async host => {
+      resolved.push(host)
+      return [{ address: '127.0.0.1' }]
+    },
+    connect: () => assert.fail('No request in this test can connect upstream') })
+  try {
+    for (const [host, scope, status] of [
+      ['www.wook.pt', undefined, 407],
+      ['www.google.pt', 'www.wook.pt', 403],
+      ['img.wook.pt', 'www.wook.pt', 403],
+      ['www.wook.pt', 'www.wook.pt\nimg.wook.pt', 403]
+    ]) {
+      const client = await tunnel(proxy, host, scope)
+      try { assert.match(String((await once(client, 'data'))[0]), new RegExp(`^HTTP/1.1 ${status} `)) }
+      finally { client.destroy() }
+    }
+    assert.deepEqual(resolved, ['www.wook.pt'])
+  } finally {
+    await new Promise(resolve => proxy.close(resolve))
+  }
+})
 
 test('bounds pending CONNECT work and rejects private DNS answers at the wire', async () => {
   let finish

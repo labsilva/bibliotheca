@@ -7,8 +7,6 @@ namespace Bibliotheca.Backend.Extractors;
 internal sealed class ExtractorSession(IBrowserContext context, IPage page, HttpClient? client,
     ExtractorManifest manifest, string operation, CancellationToken token, ILogger? logger, ExtractorExecutionPolicy policy)
 {
-    internal const string NativeFixtureOrigin = "http://catalogue.fixture.invalid";
-
     internal const string HostBindings = """
         goto: async url => parse(await call("goto", url, "")),
         fill: async (selector, value) => parse(await call("fill", selector, value)),
@@ -35,14 +33,26 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     private ExtractorResponse? canonicalResponse;
     private string? sourceRequestUrl;
     private bool sourceCommitted;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<Uri, byte> nativeDocuments = new();
+    private Uri? nativeSource;
+    private Exception? networkFailure;
+    private Exception? fatalNetworkFailure;
 
     public Uri? Source
     {
         get
         {
+            if (!Uri.TryCreate(page.Url, UriKind.Absolute, out var current) || !AllowsNavigation(current))
+                return null;
+            if (client is null)
+            {
+                if (nativeDocuments.ContainsKey(current)) nativeSource = current;
+                if (nativeSource?.GetLeftPart(UriPartial.Authority) != current.GetLeftPart(UriPartial.Authority))
+                    return null;
+                Visited.TryAdd(current, 0);
+                return current;
+            }
             if (!sourceCommitted || source is null ||
-                !Uri.TryCreate(page.Url, UriKind.Absolute, out var current) ||
-                !AllowsNavigation(current) ||
                 current.GetLeftPart(UriPartial.Authority) != source.GetLeftPart(UriPartial.Authority))
                 return null;
             return sourceRequestUrl == page.Url ? source : current;
@@ -50,15 +60,20 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     }
     public FetchedCover? Cover { get; private set; }
     public HttpRequestException? RequestFailure { get; private set; }
+    public Exception? NetworkFailure => Volatile.Read(ref networkFailure) ?? FatalNetworkFailure;
+    public Exception? FatalNetworkFailure => Volatile.Read(ref fatalNetworkFailure);
     public System.Collections.Concurrent.ConcurrentDictionary<Uri, byte> Visited { get; } = new();
     public System.Collections.Concurrent.ConcurrentDictionary<(Uri Edition, Uri Profile, string Name), byte> AuthorEvidence { get; } = new();
 
-    public Task ConfigureBrowserAsync()
+    public async Task ConfigureBrowserAsync()
     {
         if (client is null)
-            return context.RouteAsync("**/*", route =>
-                Uri.TryCreate(route.Request.Url, UriKind.Absolute, out var url) && AllowsNavigation(url)
-                    ? route.ContinueAsync() : route.AbortAsync());
+        {
+            page.Response += (_, response) => ObserveNativeResponse(response);
+            await AttachResponsePolicyAsync(page, cover: false);
+            await context.RouteAsync("**/*", RouteNativeAsync);
+            return;
+        }
 
         page.FrameNavigated += (_, frame) =>
         {
@@ -68,7 +83,97 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
                 if (source is not null) Visited.TryAdd(source, 0);
             }
         };
-        return context.RouteAsync("**/*", RelayAsync);
+        await context.RouteAsync("**/*", RelayAsync);
+    }
+
+    private Task AttachResponsePolicyAsync(IPage target, bool cover) =>
+        ChromiumNetworkPolicy.AttachAsync(context, target,
+            (url, document) => ExtractorDefinition.Allows(url, document && !cover ? manifest.NavigationOrigins : manifest.ResourceOrigins),
+            (from, to, document) => !(cover && document) && from != coverRequest &&
+                ExtractorDefinition.Allows(to, document ? manifest.NavigationOrigins : manifest.ResourceOrigins),
+            url => url == coverRequest ? policy.CoverBytes : policy.ResponseBytes,
+            requestGate, FailClosed, (error, main) =>
+            {
+                logger?.LogDebug("Extractor {ExtractorId} {Operation} blocked a browser request: {Reason}",
+                    manifest.Id, operation, error.Message);
+                if (main) Volatile.Write(ref networkFailure, error);
+            }, token);
+
+    private void FailClosed(Exception error)
+    {
+        if (Interlocked.CompareExchange(ref fatalNetworkFailure, error, null) is null)
+        {
+            logger?.LogWarning("Extractor {ExtractorId} {Operation} stopped by browser network policy: {FailureType}",
+                manifest.Id, operation, error.GetType().Name);
+            _ = CloseFailedContextAsync();
+        }
+    }
+
+    private async Task CloseFailedContextAsync()
+    {
+        try { await context.CloseAsync(); }
+        catch (PlaywrightException) { /* The browser may already be disconnected. */ }
+    }
+
+    private async Task RouteNativeAsync(IRoute route)
+    {
+        var request = route.Request;
+        try
+        {
+            var frame = request.Frame;
+            var isDocument = request.IsNavigationRequest || request.ResourceType == "document";
+            var cover = isDocument && frame.Page == coverPage;
+            var main = isDocument && frame == page.MainFrame;
+            if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var url) ||
+                frame.Page != page && frame.Page != coverPage ||
+                !ExtractorDefinition.Allows(url, isDocument && !cover ? manifest.NavigationOrigins : manifest.ResourceOrigins) ||
+                cover && url != coverRequest ||
+                request.Method is not ("GET" or "HEAD" or "POST" or "OPTIONS") ||
+                request.PostDataBuffer is { Length: > 65_536 })
+            {
+                if (main || cover)
+                    Volatile.Write(ref networkFailure, new InvalidDataException("Extractor request is outside its browser policy."));
+                logger?.LogDebug("Extractor {ExtractorId} {Operation} blocked {ResourceType} request to {Host}",
+                    manifest.Id, operation, request.ResourceType, url?.IdnHost);
+                await route.AbortAsync();
+                return;
+            }
+            if (main)
+            {
+                nativeDocuments.TryRemove(url, out _);
+                nativeSource = null;
+                Cover = null;
+                RequestFailure = null;
+                Volatile.Write(ref networkFailure, null);
+            }
+            await route.ContinueAsync();
+        }
+        catch (Exception error) when (error is PlaywrightException or InvalidOperationException or OperationCanceledException)
+        {
+            try { await route.AbortAsync(); }
+            catch (PlaywrightException) { /* The context may already be closed. */ }
+        }
+    }
+
+    private void ObserveNativeResponse(IResponse response)
+    {
+        if (coverRequest is { } image && Uri.TryCreate(response.Url, UriKind.Absolute, out var coverUrl) && coverUrl == image)
+            ObserveStatus(response.Status);
+
+        var request = response.Request;
+        if (!request.IsNavigationRequest || request.Frame != page.MainFrame ||
+            !Uri.TryCreate(response.Url, UriKind.Absolute, out var url) || !AllowsNavigation(url)) return;
+
+        ObserveStatus(response.Status);
+        if (response.Ok && response.Headers.TryGetValue("content-type", out var contentType) &&
+            contentType.Split(';', 2)[0].Trim().ToLowerInvariant() is "text/html" or "application/xhtml+xml")
+            nativeDocuments.TryAdd(url, 0);
+    }
+
+    private void ObserveStatus(int status)
+    {
+        if (status >= 400 && status is not (404 or 410))
+            RequestFailure = new HttpRequestException("Extractor upstream request failed.", null, (System.Net.HttpStatusCode)status);
     }
 
     private async Task RelayAsync(IRoute route)
@@ -284,9 +389,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         }
     }
 
-    private bool AllowsNavigation(Uri uri) =>
-        client is null ? uri.UserInfo.Length == 0 && uri.GetLeftPart(UriPartial.Authority) == NativeFixtureOrigin :
-            ExtractorDefinition.Allows(uri, manifest.NavigationOrigins);
+    private bool AllowsNavigation(Uri uri) => ExtractorDefinition.Allows(uri, manifest.NavigationOrigins);
 
     private async Task<string> NavigateAsync(Uri destination)
     {
@@ -294,22 +397,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         try
         {
             var navigation = await page.GotoAsync(destination.AbsoluteUri, new() { WaitUntil = WaitUntilState.DOMContentLoaded });
-            if (client is null)
-            {
-                source = null;
-                sourceCommitted = false;
-                RequestFailure = navigation is { Status: >= 400 and not (404 or 410) }
-                    ? new HttpRequestException("Extractor fixture navigation failed.", null, (System.Net.HttpStatusCode)navigation.Status)
-                    : null;
-                if (navigation is { Status: >= 200 and < 300 } &&
-                    Uri.TryCreate(page.Url, UriKind.Absolute, out var current) && AllowsNavigation(current))
-                {
-                    source = current;
-                    sourceRequestUrl = page.Url;
-                    sourceCommitted = true;
-                    Visited.TryAdd(current, 0);
-                }
-            }
+            if (client is null && navigation is not null) ObserveNativeResponse(navigation);
             if (canonicalResponse is { } canonical)
             {
                 requestedNavigation = null;
@@ -446,6 +534,11 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     private async Task<FetchedCover> DownloadNavigatedCoverAsync(Uri image)
     {
         coverPage = await context.NewPageAsync();
+        if (client is null)
+        {
+            coverPage.Response += (_, response) => ObserveStatus(response.Status);
+            await AttachResponsePolicyAsync(coverPage, cover: true);
+        }
         var response = await coverPage.GotoAsync(image.AbsoluteUri, new()
         {
             Referer = Source?.AbsoluteUri,
@@ -459,8 +552,8 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         if (!IsCoverMediaType(type))
             return new() { Success = false };
 
-        // RelayAsync bounds this response before Playwright receives it.
-        return new() { Success = true, Url = actual.AbsoluteUri, MimeType = type, Image = await response.BodyAsync() };
+        var bytes = await response.BodyAsync();
+        return new() { Success = bytes.Length <= policy.CoverBytes, Url = actual.AbsoluteUri, MimeType = type, Image = bytes };
     }
 
     private static bool IsCoverMediaType(string? value) =>

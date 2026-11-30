@@ -6,9 +6,13 @@ import { startEgress } from './egress.mjs'
 // Keep Playwright's random websocket path; discovery is private to the Compose network.
 const host = process.env.PLAYWRIGHT_HOST || '0.0.0.0'
 const localEgress = process.env.PLAYWRIGHT_EGRESS_PROXY ? null : await startEgress()
+const localExtractorEgress = localEgress ? await startEgress('127.0.0.1', { port: 8083, scoped: true }) : null
+const egress = new URL(process.env.PLAYWRIGHT_EGRESS_PROXY || 'http://127.0.0.1:8082')
+const extractorProxy = new URL(egress)
+extractorProxy.port = '8083'
 const browser = await chromium.launchServer({ headless: false, host, port: 8081,
   chromiumSandbox: true,
-  proxy: { server: process.env.PLAYWRIGHT_EGRESS_PROXY || 'http://127.0.0.1:8082' },
+  proxy: { server: egress.origin },
   args: ['--proxy-bypass-list=<-loopback>', '--disable-quic', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] })
 const endpoint = new URL(browser.wsEndpoint())
 let stopping = false
@@ -21,7 +25,7 @@ const discovery = createServer((request, response) => {
   }
   response.end(JSON.stringify(request.url === '/health'
     ? { ready: true }
-    : { wsPath: endpoint.pathname, port: Number(endpoint.port) }))
+    : { wsPath: endpoint.pathname, port: Number(endpoint.port), extractorProxy: extractorProxy.origin }))
 })
 await new Promise((resolve, reject) => {
   discovery.once('error', reject)
@@ -31,6 +35,7 @@ console.log(JSON.stringify({ ready: true, architecture: process.arch, headless: 
 browser.on('close', () => {
   discovery.close()
   localEgress?.close()
+  localExtractorEgress?.close()
   if (!stopping) process.exit(1)
 })
 async function stop() {

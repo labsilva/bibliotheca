@@ -35,11 +35,12 @@ internal static class ExtractorRegistration
     {
         var settings = configuration.GetSection("Extractors");
         var definitions = LoadDefinitions(settings, contentRoot);
-        services.AddHttpClient(ExtractorRuntime.ClientName)
-            .ConfigurePrimaryHttpMessageHandler(ExtractorTransport.CreateHandler)
-            .RemoveAllLoggers();
         services.AddSingleton(_ => new ExtractorExecutionPolicy(settings.GetSection("Limits")));
-        services.AddSingleton<ExtractorRuntime>();
+        services.AddSingleton(provider => new ExtractorRuntime(
+            provider.GetRequiredService<IOptions<PlaywrightOptions>>(),
+            logger: provider.GetRequiredService<ILogger<ExtractorRuntime>>(),
+            executionPolicy: provider.GetRequiredService<ExtractorExecutionPolicy>(),
+            environment: provider.GetService<IHostEnvironment>()));
         services.AddSingleton<ExtractorFactory>();
         foreach (var definition in definitions) services.AddSingleton(definition);
         foreach (var definition in definitions.Where(definition => definition.Manifest.NavigationOrigins.Length > 0))

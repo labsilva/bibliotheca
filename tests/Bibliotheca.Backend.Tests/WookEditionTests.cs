@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Fetchers;
 using Bibliotheca.Backend.Extractors;
+using Bibliotheca.Backend.Options;
 using static Bibliotheca.Backend.Tests.JavaScriptExtractorTests;
 using Bibliotheca.Backend.Services;
 using Microsoft.AspNetCore.TestHost;
@@ -12,6 +13,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Bibliotheca.Backend.Tests;
 
@@ -49,7 +51,7 @@ public partial class HttpApplicationTests
                 }));
                 builder.ConfigureTestServices(services =>
                 {
-                    services.AddHttpClient(ExtractorRuntime.ClientName).ConfigurePrimaryHttpMessageHandler(() => search);
+                    UseBrowserFixture(services, search);
                     services.AddSingleton<IExternalEditionProvider>(secondary);
                 });
             });
@@ -149,7 +151,7 @@ public partial class HttpApplicationTests
                 }));
                 builder.ConfigureTestServices(services =>
                 {
-                    services.AddHttpClient(ExtractorRuntime.ClientName).ConfigurePrimaryHttpMessageHandler(() => reader);
+                    UseBrowserFixture(services, reader);
                     services.AddSingleton<IExternalEditionProvider>(new ExternalProviderFixture("bookFixture", (_, _, _, _, _) =>
                         Task.FromResult<IReadOnlyList<ExternalEdition>>([new("fallback", "Fallback edition")])));
                 });
@@ -193,6 +195,13 @@ public partial class HttpApplicationTests
     }
 
     private sealed record WookResponse(string Url, int Status, string Html);
+
+    private static void UseBrowserFixture(IServiceCollection services, HttpMessageHandler handler)
+    {
+        services.AddHttpClient(ExtractorRuntime.FixtureClientName).ConfigurePrimaryHttpMessageHandler(() => handler);
+        services.AddSingleton(provider => new ExtractorRuntime(
+            provider.GetRequiredService<IOptions<PlaywrightOptions>>(), provider.GetRequiredService<IHttpClientFactory>()));
+    }
 
     private sealed class WookReaderFixture(Func<Uri, CancellationToken, Task<WookResponse>> read) : HttpMessageHandler
     {

@@ -40,7 +40,10 @@ var registrations = new ServiceCollection().AddLogging().AddOptions();
 registrations.Configure<PlaywrightOptions>(playwright);
 registrations.AddExtractors(configuration, AppContext.BaseDirectory);
 registrations.AddHttpClient("googleBooks").ConfigurePrimaryHttpMessageHandler(() => new UpstreamFixture());
-registrations.AddHttpClient(ExtractorRuntime.ClientName).ConfigurePrimaryHttpMessageHandler(() => new UpstreamFixture());
+registrations.AddHttpClient(ExtractorRuntime.FixtureClientName).ConfigurePrimaryHttpMessageHandler(() => new UpstreamFixture());
+registrations.AddSingleton(services => new ExtractorRuntime(
+    services.GetRequiredService<Microsoft.Extensions.Options.IOptions<PlaywrightOptions>>(),
+    services.GetRequiredService<IHttpClientFactory>()));
 
 await using var services = registrations.BuildServiceProvider();
 var packages = services.GetServices<ExtractorDefinition>().Select(item => item.Manifest.Id).Order().ToArray();

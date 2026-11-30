@@ -7,11 +7,11 @@ using Microsoft.Playwright;
 
 namespace Bibliotheca.Backend.Extractors;
 
-internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHttpClientFactory clients, ILogger<ExtractorRuntime>? logger = null,
+internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHttpClientFactory? fixtureClients = null, ILogger<ExtractorRuntime>? logger = null,
     ExtractorExecutionPolicy? executionPolicy = null, IHostEnvironment? environment = null)
     : PlaywrightFetcher(options)
 {
-    public const string ClientName = "JavaScriptExtractors";
+    internal const string FixtureClientName = "JavaScriptExtractors";
     private readonly ExtractorExecutionPolicy policy = executionPolicy ?? ExtractorExecutionPolicy.Default;
     private static readonly TimeSpan CleanupLimit = TimeSpan.FromSeconds(2);
 
@@ -42,13 +42,17 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
         try
         {
             using var slot = await policy.EnterExecutionAsync(deadline.Token);
-            using var client = clients.CreateClient(ClientName);
-            var diagnosticsRoot = environment?.IsDevelopment() == true && options.Value.CaptureScreenshotsOnFailure
+            using var client = fixtureClients?.CreateClient(FixtureClientName);
+            var diagnosticsRoot = environment?.IsDevelopment() == true && BrowserOptions.CaptureScreenshotsOnFailure
                 ? environment.ContentRootPath : null;
-            return await WithBrowserAsync(browser =>
-                RunInBrowserAsync(browser, client, definition, operation, input, parse, deadline.Token, logger, policy,
-                    diagnosticsRoot, options.Value.DiagnosticsDirectory),
-                hardStop.Token, waitForCleanup: true);
+            return await WithBrowserAsync(async (browser, discoveredProxy) =>
+            {
+                await using var proxy = client is null
+                    ? await ExtractorBrowserProxy.StartAsync(BrowserOptions, definition.Manifest, discoveredProxy, deadline.Token)
+                    : null;
+                return await RunInBrowserAsync(browser, client, definition, operation, input, parse, deadline.Token, logger, policy,
+                    diagnosticsRoot, BrowserOptions.DiagnosticsDirectory, proxy?.Settings);
+            }, hardStop.Token);
         }
         catch (Exception)
         {
@@ -68,31 +72,20 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
             (json, session) => ExtractorResult.Parse(json, isbn, session.Source, session.Cover), token, logger,
             ExtractorExecutionPolicy.Default, null, null);
 
-    internal static Task<ExtractorResult?> RunNativeFixtureAsync(IBrowser browser, Uri proxy,
-        ExtractorDefinition definition, string isbn, CancellationToken token)
-    {
-        if (!proxy.IsAbsoluteUri || proxy.Scheme != Uri.UriSchemeHttp || proxy.Host != "127.0.0.1" ||
-            proxy.IsDefaultPort || proxy.PathAndQuery != "/" || proxy.Fragment.Length != 0 || proxy.UserInfo.Length != 0 ||
-            definition.Manifest.NavigationOrigins is not [ExtractorSession.NativeFixtureOrigin])
-            throw new InvalidDataException("Native fixtures require the reserved catalogue origin and a loopback proxy.");
-
-        return RunInBrowserAsync(browser, null, definition, "metadata", isbn,
-            (json, session) => ExtractorResult.Parse(json, isbn, session.Source, null), token, null,
-            ExtractorExecutionPolicy.Default, null, null, proxy);
-    }
-
     private static async Task<T?> RunInBrowserAsync<T>(IBrowser browser, HttpClient? client,
         ExtractorDefinition definition, string operation, string input, Func<string, ExtractorSession, T?> parse,
         CancellationToken token, ILogger? logger, ExtractorExecutionPolicy policy, string? diagnosticsRoot,
-        string? diagnosticsDirectory, Uri? fixtureProxy = null) where T : class
+        string? diagnosticsDirectory, Proxy? proxy = null) where T : class
     {
         token.ThrowIfCancellationRequested();
+        if (client is null && proxy is null)
+            throw new InvalidOperationException("Chromium extraction requires a scoped proxy.");
         var context = await browser.NewContextAsync(new()
         {
             JavaScriptEnabled = true,
             ServiceWorkers = ServiceWorkerPolicy.Block,
-            Offline = fixtureProxy is null,
-            Proxy = fixtureProxy is null ? null : new Proxy { Server = fixtureProxy.GetLeftPart(UriPartial.Authority) },
+            Offline = client is not null,
+            Proxy = proxy,
             AcceptDownloads = false
         });
         using var sessionStop = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -112,10 +105,18 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
                     definition.Manifest.Id, logger, structuredInput: operation is "authorBiography" or "editionSearch" or "editionResolve",
                     hostBindings: ExtractorSession.HostBindings);
             }
+            catch (Jint.Runtime.PromiseRejectedException) when (session.NetworkFailure is { } violation && !token.IsCancellationRequested)
+            {
+                throw violation;
+            }
             catch (Jint.Runtime.PromiseRejectedException exception) when (session.RequestFailure is { } failure && !token.IsCancellationRequested)
             {
                 throw new HttpRequestException(failure.Message, exception, failure.StatusCode);
             }
+            if (session.FatalNetworkFailure is { } fatal)
+                throw fatal;
+            if (session.NetworkFailure is { } networkFailure && (json is "null" or "[]" || operation == "cover" && session.Cover is null))
+                throw networkFailure;
             if (session.RequestFailure is { } requestFailure && (json is "null" or "[]" || operation == "cover" && session.Cover is null))
                 throw requestFailure;
             try

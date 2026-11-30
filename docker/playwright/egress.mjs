@@ -20,7 +20,17 @@ export async function destination(host, port, resolve = lookup) {
   return addresses[0].address
 }
 
-export function startEgress(host = '127.0.0.1', { port = 8082, maxConnections = 32, timeout = 60000, resolve = lookup, connect = net.connect } = {}) {
+function approvedHost(authorization, hostname) {
+  const encoded = /^Basic ([A-Za-z0-9+/]+={0,2})$/i.exec(authorization)?.[1]
+  if (!encoded) return false
+  const credentials = Buffer.from(encoded, 'base64').toString()
+  const scope = /^extractor:([A-Za-z0-9_-]+)$/.exec(credentials)?.[1]
+  return scope !== undefined && Buffer.from(scope, 'base64url').toString().split('\n').includes(hostname)
+}
+
+export function startEgress(host = '127.0.0.1', {
+  port = 8082, maxConnections = 32, timeout = 60000, resolve = lookup, connect = net.connect, scoped = false
+} = {}) {
   const proxy = http.createServer({ maxHeaderSize: 8192, headersTimeout: 10000, requestTimeout: 10000 },
     (request, response) => response.writeHead(403).end())
   // Count pending DNS resolutions too: a browser cannot create an unbounded
@@ -49,6 +59,13 @@ export function startEgress(host = '127.0.0.1', { port = 8082, maxConnections = 
     try {
       const target = new URL(`https://${request.url}`)
       if (target.username || target.password || target.pathname !== '/' || target.search || target.hash) throw new Error('Invalid target')
+      if (scoped && !request.headers['proxy-authorization']) {
+        clearTimeout(pending)
+        client.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="extractor"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+        return
+      }
+      // Chromium supplies this scope from the trusted browser context, never from page headers.
+      if (scoped && !approvedHost(request.headers['proxy-authorization'], target.hostname)) throw new Error('Host outside extractor scope')
       let address
       resolving++
       try { address = await destination(target.hostname, target.port || 443, resolve) }
@@ -76,4 +93,12 @@ export function startEgress(host = '127.0.0.1', { port = 8082, maxConnections = 
   })
 }
 
-if (process.argv[1]?.endsWith('/egress.mjs')) await startEgress('0.0.0.0')
+if (import.meta.main) {
+  if (process.argv[2] === '--extractor-local') {
+    const proxy = await startEgress('127.0.0.1', { port: 0, scoped: true })
+    console.log(proxy.address().port)
+  } else {
+    await startEgress('0.0.0.0')
+    await startEgress('0.0.0.0', { port: 8083, scoped: true })
+  }
+}

@@ -122,17 +122,26 @@ backend tracks the source URL and the downloaded bytes.
   the product URL as the referrer. Both modes use resource origins and
   reject redirects.
 
-Use scripts you trust and review before installation. Each execution gets a
-Jint engine and an offline Playwright context with page JavaScript enabled.
-Playwright routes document requests, including forms and iframes, through the
-manifest's navigation origins. Other requests use the resource origins.
-The backend performs the HTTPS requests, bounds the responses, and checks each
-redirect destination before sending a request. Browser redirects can stay on
-the initiating origin. Explicit `host.goto` commits the permitted final HTML URL. Page-initiated and
-resource redirects can still retain the initiating URL in Chromium. Intermediate
-redirect cookies are not replayed. Service workers and WebSockets are blocked.
-The backend owns the execution deadline, result validation, priority,
-fallback and persistence.
+Use scripts you trust and review before installation. Each browser execution
+gets a Jint engine and an isolated Chromium context. Chromium makes the HTTPS
+requests and manages TLS, cookies and redirects. The backend checks document
+requests, including forms and iframes, against the approved navigation origins.
+Other requests use the approved resource origins. The backend checks redirect
+destinations before Chromium follows them, including the redirects triggered
+by a click. `host.goto` returns the final verified document URL. Service
+workers and WebSockets are blocked.
+
+The browser context uses a scoped CONNECT proxy that rejects hosts outside the
+approved set before DNS and rejects non-public DNS answers. Local launches use
+Node.js on PATH to start the loopback proxy. The bundled browser service
+advertises its scoped proxy through endpoint discovery. When using a direct
+WebSocket endpoint, set `Playwright__ExtractorProxy` to the scoped proxy
+address as seen by Chromium. Keep the proxy on a private network.
+
+API-only packages continue to use the backend's bounded HTTP transport for
+JSON requests, with credential handling and origin policy managed by the
+backend. The backend owns the execution deadline, result validation, priority,
+fallback and persistence for both types of package.
 
 The examples below show the value passed as `input`.
 
@@ -202,7 +211,7 @@ at once. Waiting for a slot counts toward the execution deadline.
 The backend test suite exercises the manifest, redirect policy and result
 contract. Install the Chromium version that matches the backend Playwright
 package and set `BIBLIOTHECA_EXTRACTOR_BROWSER_TESTS=1` to also run the
-browser extractor tests with local HTTP response fixtures.
+browser extractor tests with local network fixtures.
 
 ## Deployment limits
 

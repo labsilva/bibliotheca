@@ -30,6 +30,10 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.x
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .node-version
+      - run: node --test docker/playwright/egress.test.mjs
       - name: Restore and audit NuGet dependencies
         run: dotnet restore Bibliotheca.slnx -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1900,NU1903,NU1904
       - run: dotnet build Bibliotheca.slnx --no-restore --configuration Release

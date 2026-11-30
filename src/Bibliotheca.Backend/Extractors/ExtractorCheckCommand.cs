@@ -67,9 +67,9 @@ internal static class ExtractorCheckCommand
             return Finish("failed", error.StatusCode is { } status ? $"upstream_http_{(int)status}" :
                 error.HttpRequestError.ToString(), 1);
         }
-        catch (InvalidDataException)
+        catch (InvalidDataException error)
         {
-            return Finish("failed", "invalid_package_or_result", 1);
+            return Finish("failed", ExtractorFailureReason.Classify(error), 1);
         }
         catch (Jint.Runtime.MemoryLimitExceededException)
         {

@@ -44,9 +44,10 @@ internal sealed class JavaScriptEditionProvider(ExtractorDefinition definition, 
                 edition.Title is not { Length: > 0 and <= 512 } || string.IsNullOrWhiteSpace(edition.Title) ||
                 !Uri.TryCreate(edition.SourceUrl, UriKind.Absolute, out var url) ||
                 !ExtractorDefinition.Allows(url, manifest.NavigationOrigins) ||
-                input.ExternalId is { } expected && (edition.ExternalId != expected || url != source) ||
-                edition.Isbn is not null && EditionIsbn.Normalize(edition.Isbn) is null)
+                input.ExternalId is { } expected && (edition.ExternalId != expected || url != source))
                 throw new InvalidDataException("Extractor returned an invalid edition.");
+            if (edition.Isbn is not null && EditionIsbn.Normalize(edition.Isbn) is null)
+                throw new InvalidDataException(ExtractorFailureReason.InvalidEditionIsbn);
         }
         return results.Select(edition => edition with
         {

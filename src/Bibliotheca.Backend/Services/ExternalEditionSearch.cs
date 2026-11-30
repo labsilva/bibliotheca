@@ -1,4 +1,5 @@
 using Bibliotheca.Backend.Data;
+using Bibliotheca.Backend.Extractors;
 using Bibliotheca.Backend.Options;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -119,8 +120,8 @@ internal sealed class ExternalEditionSearch(
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             // Provider exceptions can include request URLs or credentials.
-            logger.LogWarning("External edition provider {ProviderId} failed ({FailureType}).",
-                provider.Id, exception.GetType().Name);
+            logger.LogWarning("External edition provider {ProviderId} failed ({FailureType}, {FailureReason}).",
+                provider.Id, exception.GetType().Name, ExtractorFailureReason.Classify(exception) ?? "unexpected_error");
             return new ProviderResult(provider.Id, true, []);
         }
         finally

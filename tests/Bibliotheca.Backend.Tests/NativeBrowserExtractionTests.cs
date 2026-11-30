@@ -103,6 +103,16 @@ public sealed class NativeBrowserExtractionTests
                 case ("www.wook.pt", "/pesquisa") when input.Query["keyword"] == redirectedWookIsbn:
                     context.Response.Redirect("https://www.google.pt/forbidden-wook");
                     break;
+                case ("www.wook.pt", "/pesquisa") when input.Query["keyword"] == "Fixture title":
+                    context.Response.ContentType = "text/html";
+                    await context.Response.WriteAsync($$"""
+                        <main id="search-results">
+                          <article data-isbn="{{isbn}}"><h2><a href="/livro/fixture/34">Valid ISBN</a></h2></article>
+                          <article data-isbn="9780140328722"><h2><a href="/livro/fixture/35">Invalid checksum</a></h2></article>
+                          <article data-isbn="4006381333931"><h2><a href="/livro/fixture/36">Non-ISBN EAN</a></h2></article>
+                        </main>
+                        """, context.RequestAborted);
+                    break;
                 case ("www.wook.pt", "/pesquisa") when input.Query["keyword"] == isbn:
                     context.Response.Headers.SetCookie = "wook-session=fixture; Domain=wook.pt; Path=/; Secure; HttpOnly";
                     context.Response.ContentType = "text/html";
@@ -230,7 +240,12 @@ public sealed class NativeBrowserExtractionTests
             var wookScript = await File.ReadAllTextAsync(
                 Path.Combine(AppContext.BaseDirectory, "provider-fixtures", "wook", "extract.js"), token);
             var wookDefinition = new ExtractorDefinition(
-                new("wook", 1, "extract.js", ["metadata", "cover"], [wook], [wook, wookCdn]), wookScript, 5);
+                new("wook", 1, "extract.js", ["metadata", "cover", "editionSearch"], [wook], [wook, wookCdn]), wookScript, 5);
+            var editions = await new JavaScriptEditionProvider(wookDefinition, runtime).SearchAsync("Fixture title", null, 3, null, token);
+            Assert.Collection(editions,
+                edition => Assert.Equal(isbn, edition.Isbn),
+                edition => Assert.Null(edition.Isbn),
+                edition => Assert.Null(edition.Isbn));
             var wookResult = await runtime.RunAsync(wookDefinition, "cover", isbn, token);
             Assert.NotNull(wookResult);
             Assert.Equal(isbn, wookResult.Isbn);

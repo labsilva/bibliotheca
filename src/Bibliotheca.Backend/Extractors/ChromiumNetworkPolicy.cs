@@ -74,10 +74,19 @@ internal static class ChromiumNetworkPolicy
             if (status is 301 or 302 or 303 or 307 or 308)
             {
                 var locations = Values("Location").ToArray();
-                if (locations.Length != 1 || !Uri.TryCreate(url, locations[0], out var next) ||
-                    !allowsRedirect(url, next, document) || !target.AcceptRedirect(data, MaximumRedirects))
+                if (locations.Length != 1 || !Uri.TryCreate(url, locations[0], out var next))
                 {
-                    await AbortAsync(new InvalidDataException("Extractor blocked a redirect outside its request policy."));
+                    await AbortAsync(new InvalidDataException(ExtractorFailureReason.InvalidRedirect));
+                    return;
+                }
+                if (!allowsRedirect(url, next, document))
+                {
+                    await AbortAsync(new InvalidDataException(ExtractorFailureReason.RedirectBlocked));
+                    return;
+                }
+                if (!target.AcceptRedirect(data, MaximumRedirects))
+                {
+                    await AbortAsync(new InvalidDataException(ExtractorFailureReason.RedirectLimit));
                     return;
                 }
                 // A redirect is a new request. Release this hop before the

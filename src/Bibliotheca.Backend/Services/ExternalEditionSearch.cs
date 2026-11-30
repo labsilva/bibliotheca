@@ -58,10 +58,22 @@ internal sealed class ExternalEditionSearch(
     public async Task<ExternalEditionSearchResponse> SearchAsync(
         string title, string? author, CancellationToken cancellationToken)
     {
-        var activeProviders = GetSettings().Where(entry => entry.State == "active").ToArray();
+        var providerSettings = GetSettings().ToArray();
+        var activeProviders = providerSettings.Where(entry => entry.State == "active").ToArray();
         if (activeProviders.Length == 0)
         {
-            logger.LogWarning("External edition search skipped because no provider is active. Check enabled extractor packages and ExternalEditionSearch provider settings.");
+            var registeredIds = providerSettings.Select(entry => entry.Provider.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var missing = options.Value.Providers
+                .Where(entry => entry.Value.Enabled && !registeredIds.Contains(entry.Key))
+                .Select(entry => entry.Key).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            var registered = providerSettings.Select(entry => $"{entry.Provider.Id}={entry.State}").ToArray();
+            logger.LogWarning(
+                "External edition search skipped because no provider is active. Extractor source {ExtractorSource}. " +
+                "Registered providers {RegisteredProviders}. Enabled providers without a registered extractor {MissingProviders}.",
+                configuration["Extractors:Directory"] is null ? "bundled" : "custom directory",
+                registered.Length == 0 ? "none" : string.Join(", ", registered),
+                missing.Length == 0 ? "none" : string.Join(", ", missing));
             return new ExternalEditionSearchResponse([], [], NoActiveProviders: true);
         }
 

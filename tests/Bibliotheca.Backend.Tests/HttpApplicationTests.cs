@@ -295,6 +295,65 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TitleSearchConfigurationDependsOnLoadedExtractorPackages(bool customDirectory)
+    {
+        var directory = Directory.CreateTempSubdirectory("bibliotheca-title-providers-tests-");
+        try
+        {
+            const string settings = """
+                {
+                  "ExternalEditionSearch": {
+                    "Providers": {
+                      "openLibrary": { "Enabled": true, "TimeoutSeconds": 15, "CredentialKey": null },
+                      "wook": { "Enabled": true, "TimeoutSeconds": 15, "CredentialKey": null },
+                      "hardcover": { "Enabled": true, "CredentialKey": "ExternalEditionSecrets:Hardcover" }
+                    }
+                  },
+                  "ExternalEditionSecrets": { "Hardcover": null }
+                }
+                """;
+            using var json = new MemoryStream(Encoding.UTF8.GetBytes(settings));
+            var configuration = new ConfigurationBuilder().AddJsonStream(json);
+            if (customDirectory)
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Extractors:Directory"] = directory.FullName
+                });
+            var config = configuration.Build();
+            var services = new ServiceCollection().AddLogging();
+            services.AddExtractors(config, directory.FullName);
+            await using var serviceProvider = services.BuildServiceProvider();
+            await using var db = new BibliothecaDbContext(new DbContextOptionsBuilder<BibliothecaDbContext>()
+                .UseSqlite("Data Source=:memory:").Options);
+            using var concurrency = new SemaphoreSlim(4);
+            var search = new ExternalEditionSearch(
+                serviceProvider.GetServices<IExternalEditionProvider>(),
+                Microsoft.Extensions.Options.Options.Create(config.GetSection("ExternalEditionSearch")
+                    .Get<Bibliotheca.Backend.Options.ExternalEditionSearchOptions>()!),
+                config, db, concurrency, Microsoft.Extensions.Logging.Abstractions.NullLogger<ExternalEditionSearch>.Instance);
+            var providers = search.GetProviders();
+
+            if (customDirectory)
+            {
+                Assert.Empty(providers);
+                Assert.True((await search.SearchAsync("Matilda", null, default)).NoActiveProviders);
+            }
+            else
+            {
+                Assert.True(Assert.Single(providers, provider => provider.Id == "openLibrary").Available);
+                Assert.True(Assert.Single(providers, provider => provider.Id == "wook").Available);
+                Assert.Equal("requiresConfiguration", Assert.Single(providers, provider => provider.Id == "hardcover").State);
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
     private sealed class OpenLibraryHandler : HttpMessageHandler
     {
         private const string Edition = """

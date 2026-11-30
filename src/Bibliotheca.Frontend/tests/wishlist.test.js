@@ -43,7 +43,7 @@ it('adds catalogue and external books to the selected shelf and keeps them on th
     { id: 2, providerId: 'fixture', externalId: 'edition-2', title: 'External book', sourceUrl: 'https://example.invalid/book' },
   ] })
   api.post.mockResolvedValueOnce({ status: 202 })
-  const wrapper = mount(Wishlist, { global: { stubs: ['RouterLink'] } })
+  const wrapper = mount(Wishlist, { global: { stubs: ['RouterLink', 'font-awesome-icon'] } })
   await flushPromises()
 
   for (const row of wrapper.findAll('.items li')) {

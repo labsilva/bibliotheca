@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { defineComponent, ref } from 'vue'
 import AddBookDialog from '@/components/AddBookDialog.vue'
-import BarcodePhotoModal from '@/components/BarcodePhotoModal.vue'
+import BarcodeScanModal from '@/components/BarcodeScanModal.vue'
 import { importBook } from '@/composables/useBooks'
 
 vi.mock('@/composables/useBooks', () => ({ importBook: vi.fn() }))
@@ -62,7 +62,7 @@ describe('adding a book by ISBN', () => {
     const wrapper = await renderDialog()
 
     await wrapper.get('.scan-button').trigger('click')
-    const scanner = wrapper.getComponent(BarcodePhotoModal)
+    const scanner = wrapper.getComponent(BarcodeScanModal)
     scanner.vm.$emit('decoded', '9780140328721')
     scanner.vm.$emit('update:open', false)
     await wrapper.get('form').trigger('submit')
@@ -89,19 +89,16 @@ describe('adding a book by ISBN', () => {
     expect(document.activeElement).toBe(wrapper.get('[data-opener]').element)
   })
 
-  it('avoids focusing the ISBN on mobile and keeps it when the photo picker is cancelled', async () => {
+  it('avoids focusing the ISBN on mobile and keeps it when the scanner is closed', async () => {
     const wrapper = await renderDialog({ mobile: true })
     const input = wrapper.get('#add-book-isbn')
     expect(document.activeElement).not.toBe(input.element)
     await input.setValue('9780140328721')
     await wrapper.get('.scan-button').trigger('click')
-    const picker = wrapper.get('input[type="file"]')
-    expect(picker.attributes('capture')).toBe('environment')
-    await picker.trigger('cancel')
-    expect(wrapper.get('[role="status"]').text()).toContain('No photo selected')
+    expect(wrapper.find('[aria-labelledby="barcode-title"]').exists()).toBe(true)
 
     await wrapper.get('.footer button').trigger('click')
-    expect(wrapper.find('input[type="file"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-labelledby="barcode-title"]').exists()).toBe(false)
     expect(input.element.value).toBe('9780140328721')
     expect(document.activeElement).toBe(wrapper.get('.scan-button').element)
   })
@@ -132,7 +129,7 @@ describe('adding a book by ISBN', () => {
 
     await wrapper.get('.scan-button').trigger('click')
     await dialog.trigger('cancel')
-    expect(wrapper.find('input[type="file"]').exists()).toBe(false)
+    expect(wrapper.find('[aria-labelledby="barcode-title"]').exists()).toBe(false)
     expect(dialog.element.open).toBe(true)
 
     await dialog.trigger('cancel')

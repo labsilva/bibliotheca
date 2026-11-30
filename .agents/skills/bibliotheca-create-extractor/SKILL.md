@@ -9,7 +9,7 @@ Read [the extractor guide](../../../docs/javascript-extractors.md) and inspect
 the installed package nearest to the requested capability. Identify the
 fields the application needs and the pages or API records that prove them.
 
-Before making changes, follow the [development workflow](../../../docs/agent-guide.md#development-workflow) for the feature branch and issue association.
+Before making changes, follow the [development workflow](../../../docs/agent-guide.md#development-workflow) for the work branch, pull request target, and issue association.
 
 1. Create a directory named after the provider with a version 1 `manifest.json` and `extract.js`. Declare the required capabilities and exact HTTPS origins. The installed manifest activates its declared capabilities. Declare API operations and scoped credential bindings, including `secretName`, in the manifest and use the shared HTTP host operation. Keep secret values in deployment configuration and use backend overrides only for deployment policy.
 2. Start from a known edition or provider identifier. Confirm the ISBN before returning book metadata or a cover. For an author profile, verify the named credit on a known edition with `host.authorEvidence` before following the profile link. Let the backend record the observed source.

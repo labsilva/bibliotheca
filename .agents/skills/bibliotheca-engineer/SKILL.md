@@ -7,7 +7,7 @@ description: Turn a working prototype or pilot into a maintainable solution that
 
 Read [AGENTS.md](../../../AGENTS.md), the [agent guide](../../../docs/agent-guide.md), and any available [prototype handoff](../bibliotheca-prototype/SKILL.md#handoff). Inspect the working tree, the normal entry points, the prototype evidence, and the existing architecture. When there is no handoff, reconstruct the behavior and its known gaps from the code and tests.
 
-Before making changes, follow the [development workflow](../../../docs/agent-guide.md#development-workflow) for the feature branch and issue association.
+Before making changes, follow the [development workflow](../../../docs/agent-guide.md#development-workflow) for the work branch, pull request target, and issue association.
 
 1. Identify the supported behavior, compatibility constraints, and failure modes. Run the smallest relevant baseline and add characterization tests where a refactor could change unprotected behavior. Confirm the scope of intentional changes from the user's request.
 2. Find the existing boundaries for domain decisions, I/O, configuration, lifecycle, and persistence. Preserve the contracts callers rely on and reuse existing abstractions. Introduce a new extension point when it isolates a demonstrated source of change. Define a concrete extension scenario that will show whether the design works.

@@ -132,24 +132,25 @@ and restart the API.
 ### Install a package without cloning the repository
 
 From the directory containing `docker-compose.app.yml`, download and run the
-installer with Python 3. It writes the named package to
+installer with Node.js 22 or later. It writes the named package to
 `./extractors/<name>/`. Pass `--ref` with a branch, tag or commit to select
 a version, including when restoring an earlier release.
 
 ```sh
-curl -fsSLo install-extractor.py https://raw.githubusercontent.com/labsilva/bibliotheca/master/scripts/install-extractor.py
-python3 install-extractor.py abebooks
+curl -fsSLo install-extractor.mjs https://raw.githubusercontent.com/labsilva/bibliotheca/master/scripts/install-extractor.mjs
+node install-extractor.mjs abebooks
 ```
 
-In `docker-compose.app.yml`, add this line to the existing
-`services.bibliotheca.volumes` list.
+When the installer asks to update `docker-compose.app.yml`, answer yes to add
+the read-only mount under `services.bibliotheca.volumes`. Pass `--compose` to
+approve the update in a non-interactive shell. For a customized Compose file
+that the installer cannot edit, add the mount to that list manually.
 
 ```yaml
       - ./extractors/abebooks:/app/bundled-extractors/abebooks:ro
 ```
 
-Repeat the bind mount for each additional installed package. The other
-packages bundled in the image remain available. This mount uses the default
+The other packages bundled in the image remain available. This mount uses the default
 package directory. If you have set `Extractors__Directory`, mount the package
 as an immediate child of that directory.
 

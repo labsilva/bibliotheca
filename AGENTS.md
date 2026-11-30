@@ -2,7 +2,7 @@
 
 Bibliotheca is a household book catalogue with an ASP.NET Core API and a Vue PWA. Read [the agent guide](docs/agent-guide.md) for the architecture, local validation commands and GitHub workflow.
 
-Do all development on a `feature/<feature-name>` branch. Prefer an associated GitHub issue when one is available. Follow the [development workflow](docs/agent-guide.md#development-workflow) before editing.
+Use `feature/<name>` or `fix/<name>` branches based on `development`. Use `hotfix/<name>` for urgent stable-line fixes. Prefer an associated GitHub issue. Follow the [development and release workflow](docs/agent-guide.md#development-workflow) before editing.
 
 Use `$bibliotheca-issues` to read the GitHub backlog or an issue with gh. Use `$bibliotheca-deliver` to develop and validate a selected issue and carry out authorized GitHub delivery. For .NET work, consult the relevant official skills under `.agents/skills`. The [agent guide](docs/agent-guide.md) lists when to use them.
 

@@ -24,6 +24,10 @@
         </li>
       </router-link>
 
+      <router-link :to="{ name: 'wishlist' }">
+        <li class="item"><font-awesome-icon icon="fa-solid fa-book" /><span>Wishlist</span></li>
+      </router-link>
+
       <!-- Authors -->
       <router-link :to="{ name: 'all-authors' }">
         <li class="item" :class="{ active: isExactActive }" role="link">

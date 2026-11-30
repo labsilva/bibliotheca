@@ -34,6 +34,7 @@ public class BibliothecaDbContext : DbContext
     public DbSet<BookTag> Tags { get; set; }
     public DbSet<User> Users { get; set; }
     public DbSet<UserInvite> UserInvites { get; set; }
+    public DbSet<WishlistEntry> WishlistEntries => Set<WishlistEntry>();
     public DbSet<UserBook> UsersBooks { get; set; }
     public DbSet<Shelve> Shelves { get; set; }
 
@@ -44,6 +45,7 @@ public class BibliothecaDbContext : DbContext
         base.OnModelCreating(modelBuilder);
 
         modelBuilder.UseOpenIddict();
+        modelBuilder.Entity<WishlistEntry>().HasOne(entry => entry.Book).WithMany().OnDelete(DeleteBehavior.Cascade);
         modelBuilder.Entity<AuthorDuplicateScan>().HasIndex(row => row.ActiveSlot).IsUnique();
         modelBuilder.Entity<AuthorDuplicateSuggestion>().HasIndex(row => new { row.FirstAuthorId, row.SecondAuthorId }).IsUnique();
         modelBuilder.Entity<AuthorDuplicateSuggestion>().HasIndex(row => row.SecondAuthorId);

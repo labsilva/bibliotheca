@@ -35,6 +35,7 @@
             />
           </div>
           <div class="tabs">
+            <WishlistToggle :key="book.book.bookId" :wishlist="wishlist" :book-id="book.book.bookId" :isbn="book.book.isbn" />
             <ContributorsList :contributors="book.book.authors" />
           </div>
         </div>
@@ -126,6 +127,9 @@
 
 <script setup>
 import { computed } from 'vue'
+import WishlistToggle from '@/components/WishlistToggle.vue'
+import { useWishlist } from '@/composables/useWishlist.js'
+
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import TagPicker from '@/components/TagPicker.vue'
 import ContributorsList from '@/components/ContributorsList.vue'
@@ -134,6 +138,8 @@ import ShelvesDropdown from '@/components/ShelvesDropdown.vue'
 import SeriesButton from '@/components/SeriesButton.vue';
 import BookRating from '@/components/BookRating.vue'
 import CommentBox from '@/components/CommentBox.vue'
+
+const wishlist = useWishlist()
 
 const props = defineProps({
   book: { type: Object, required: true },

@@ -43,6 +43,13 @@
         </li>
       </ul>
 
+      <ul v-if="bookResults.length" class="wishlist-results" aria-label="Wishlist actions for matching books">
+        <li v-for="book in bookResults" :key="book.id">
+          <span>{{ book.title }}</span>
+          <WishlistToggle :wishlist="wishlist" :book-id="Number(book.id)" :isbn="book.isbn ?? undefined" />
+        </li>
+      </ul>
+
       <div v-if="error" class="error" role="status">Erro a pesquisar</div>
       <div v-else-if="!results.length && !loading" class="empty" role="status">Sem resultados</div>
     </div>
@@ -50,14 +57,19 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onBeforeUnmount, useId } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, useId } from 'vue'
 import { useRouter } from 'vue-router'
 import { useSearch } from '@/composables/useSearch'
+import WishlistToggle from '@/components/WishlistToggle.vue'
+import { useWishlist } from '@/composables/useWishlist.js'
 
 const router = useRouter()
 const {
   q, results, loading, error, open, activeIndex, close, move, reset
 } = useSearch()
+
+const wishlist = useWishlist()
+const bookResults = computed(() => results.value.filter(item => item.area === 'Book'))
 
 const wrapRef = ref(null)
 const listId = useId()
@@ -180,6 +192,8 @@ function toPillClass(area) {
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 6px;
+  max-height: 75dvh;
+  overflow: auto;
   box-shadow: 0 12px 32px rgba(0,0,0,.35);
   z-index: 20;
 }
@@ -260,4 +274,6 @@ function toPillClass(area) {
   }
 }
 
+.wishlist-results { list-style: none; margin: 0; padding: 6px 12px; border-top: 1px solid var(--line); }
+.wishlist-results li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 </style>

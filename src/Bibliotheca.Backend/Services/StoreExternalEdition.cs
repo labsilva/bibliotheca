@@ -68,7 +68,8 @@ public sealed class StoreExternalEdition(BibliothecaDbContext database, StoreFet
         {
             database.UsersBooks.Add(new UserBook
             {
-                UserId = shelf.UserId, Book = book, ShelveId = shelf.ShelveId, Shelve = shelf
+                UserId = shelf.UserId, Book = book, ShelveId = shelf.ShelveId, Shelve = shelf,
+                ReadingStatus = BookReadingStatus.Unread
             });
         }
         else if (entry.ShelveId != shelf.ShelveId)

@@ -1,4 +1,5 @@
 ﻿using Bibliotheca.Backend.Data;
+using Bibliotheca.Backend.Services;
 using Diacritics.Extensions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -38,7 +39,8 @@ public class SearchController : Controller
                 Area = SearchArea.Book,
                 Id = book.BookId,
                 Title = book.Title,
-                ExactIsbnMatch = book.Isbn == searchText
+                ExactIsbnMatch = book.Isbn == searchText,
+                Isbn = (string?)book.Isbn
             });
 
         var series = dbContext.BookSeries
@@ -48,7 +50,8 @@ public class SearchController : Controller
                 Area = SearchArea.Series,
                 Id = series.SeriesId,
                 Title = series.Name,
-                ExactIsbnMatch = false
+                ExactIsbnMatch = false,
+                Isbn = (string?)null
             });
 
         var collections = dbContext.Collections
@@ -58,7 +61,8 @@ public class SearchController : Controller
                 Area = SearchArea.Collection,
                 Id = collection.CollectionId,
                 Title = collection.Name,
-                ExactIsbnMatch = false
+                ExactIsbnMatch = false,
+                Isbn = (string?)null
             });
 
         var authors = dbContext.Authors
@@ -68,7 +72,8 @@ public class SearchController : Controller
                 Area = SearchArea.Author,
                 Id = author.AuthorId,
                 Title = author.AuthorName,
-                ExactIsbnMatch = false
+                ExactIsbnMatch = false,
+                Isbn = (string?)null
             });
 
         // Shelf links use names as identifiers, so collapse duplicate names before limiting the results.
@@ -80,7 +85,8 @@ public class SearchController : Controller
                 Area = SearchArea.Shelve,
                 Id = 0,
                 Title = shelf.ShelveName,
-                ExactIsbnMatch = false
+                ExactIsbnMatch = false,
+                Isbn = (string?)null
             })
             .Distinct();
 
@@ -100,7 +106,7 @@ public class SearchController : Controller
             {
                 SearchArea.Book => $"/api/books/{match.Id}/cover",
                 _ => string.Empty
-            }));
+            }, EditionIsbn.Normalize(match.Isbn)));
         return Ok(results);
     }
 
@@ -114,5 +120,5 @@ public class SearchController : Controller
     }
 
     /// <summary>A catalogue match with its navigation identifier and optional image path.</summary>
-    public sealed record SearchResultItem(string Area, string Id, string Title, string ImagePath);
+    public sealed record SearchResultItem(string Area, string Id, string Title, string ImagePath, string? Isbn = null);
 }

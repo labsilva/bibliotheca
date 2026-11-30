@@ -72,6 +72,7 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             {
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
+                    ["ExternalEditionSearch:Providers:openLibrary:Enabled"] = "false",
                     ["ExternalEditionSearch:Providers:primary:Enabled"] = "true",
                     ["ExternalEditionSearch:Providers:primary:Priority"] = "1",
                     ["ExternalEditionSearch:Providers:primary:ResultLimit"] = "3",
@@ -241,6 +242,52 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal(edition.ExternalId, resolved.ExternalId);
             Assert.Null(resolved.Isbn);
             Assert.Null(await resolver.GetEditionAsync("OL1W", null, deadline.Token));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TitleSearchReportsWhetherAnExternalProviderIsAvailable(bool useDevelopmentDefault)
+    {
+        var directory = Directory.CreateTempSubdirectory("bibliotheca-title-search-tests-");
+        try
+        {
+            await using var baseFactory = CreateFactory(directory);
+            await using var factory = baseFactory.WithWebHostBuilder(builder =>
+            {
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                    new Dictionary<string, string?>
+                    {
+                        ["ExternalEditionSearch:Providers:openLibrary:ContactEmail"] = "test@example.invalid",
+                    }));
+                if (!useDevelopmentDefault)
+                    builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                        new Dictionary<string, string?> { ["ExternalEditionSearch:Providers:openLibrary:Enabled"] = "false" }));
+                builder.ConfigureTestServices(services => services.AddHttpClient("openLibrary")
+                    .ConfigurePrimaryHttpMessageHandler(() => new OpenLibraryHandler()));
+            });
+            using var client = CreateClient(factory);
+            await RegisterAndLoginAsync(client);
+            using var apiClient = CreateApiClient(factory, client);
+            var tokens = await GetTokensAsync(client, apiClient);
+            apiClient.DefaultRequestHeaders.Authorization =
+                new AuthenticationHeaderValue("Bearer", tokens.GetProperty("access_token").GetString());
+
+            var result = await apiClient.GetFromJsonAsync<ExternalEditionSearchResponse>(
+                "/api/external-editions/search?title=Matilda%20%26%20friends&author=Roald%20Dahl");
+
+            Assert.NotNull(result);
+            Assert.Equal(!useDevelopmentDefault, result.NoActiveProviders);
+            Assert.Empty(result.FailedProviders);
+            if (useDevelopmentDefault)
+                Assert.Equal("OL1M", Assert.Single(result.Items).ExternalId);
+            else
+                Assert.Empty(result.Items);
         }
         finally
         {

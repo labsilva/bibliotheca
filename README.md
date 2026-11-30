@@ -142,8 +142,9 @@ See [JavaScript extractors](docs/javascript-extractors.md#use-the-package-regist
 for deployment settings and provider-specific checks.
 
 Providers are registered as `IExternalEditionProvider` implementations. Open
-Library is registered and starts disabled. To enable it and identify your
-installation to Open Library, set these variables:
+Library is enabled by default in Development. In other environments, enable
+it explicitly. Use these variables to enable it and identify your installation
+to Open Library:
 
 ```dotenv
 ExternalEditionSearch__Providers__openLibrary__Enabled=true

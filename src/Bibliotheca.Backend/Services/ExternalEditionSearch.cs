@@ -58,10 +58,15 @@ internal sealed class ExternalEditionSearch(
     public async Task<ExternalEditionSearchResponse> SearchAsync(
         string title, string? author, CancellationToken cancellationToken)
     {
-        var searches = await Task.WhenAll(GetSettings()
-            .Where(entry => entry.State == "active")
-            .Select(entry => QueryProviderAsync(entry, title.Trim(),
-                string.IsNullOrWhiteSpace(author) ? null : author.Trim(), cancellationToken)));
+        var activeProviders = GetSettings().Where(entry => entry.State == "active").ToArray();
+        if (activeProviders.Length == 0)
+        {
+            logger.LogWarning("External edition search skipped because no provider is active. Check enabled extractor packages and ExternalEditionSearch provider settings.");
+            return new ExternalEditionSearchResponse([], [], NoActiveProviders: true);
+        }
+
+        var searches = await Task.WhenAll(activeProviders.Select(entry => QueryProviderAsync(entry, title.Trim(),
+            string.IsNullOrWhiteSpace(author) ? null : author.Trim(), cancellationToken)));
 
         var editions = searches.SelectMany(search => search.Editions)
             .GroupBy(result => result.Isbn is { } isbn

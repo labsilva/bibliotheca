@@ -41,6 +41,7 @@ public partial class HttpApplicationTests
             {
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
+                    ["ExternalEditionSearch:Providers:openLibrary:Enabled"] = "false",
                     ["ExternalEditionSearch:Providers:wook:Enabled"] = "true",
                     ["ExternalEditionSearch:Providers:wook:Priority"] = "1",
                     ["ExternalEditionSearch:Providers:wook:ResultLimit"] = "2",
@@ -142,6 +143,7 @@ public partial class HttpApplicationTests
             {
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
+                    ["ExternalEditionSearch:Providers:openLibrary:Enabled"] = "false",
                     ["ExternalEditionSearch:Providers:wook:Enabled"] = "true",
                     ["ExternalEditionSearch:Providers:bookFixture:Enabled"] = "true"
                 }));

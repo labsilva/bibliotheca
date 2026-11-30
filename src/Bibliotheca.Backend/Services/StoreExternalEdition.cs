@@ -39,7 +39,7 @@ public sealed class StoreExternalEdition(BibliothecaDbContext database, StoreFet
         {
             await database.Entry(book).Collection(item => item.Authors).LoadAsync(cancellationToken);
             await AuthorCreditRepair.RepairBookAsync(database, book, [details.Authors],
-                WookCatalogue.IsWookAddress(edition.SourceUrl), null, cancellationToken);
+                WookSource.Matches(edition.SourceUrl), null, cancellationToken);
         }
 
         await LinkAsync(providerId, edition.ExternalId, book, shelf, cancellationToken);

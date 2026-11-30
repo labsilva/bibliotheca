@@ -1,5 +1,4 @@
 using Bibliotheca.Backend.Data;
-using Bibliotheca.Backend.Fetchers;
 using Microsoft.EntityFrameworkCore;
 
 namespace Bibliotheca.Backend.Services;
@@ -38,7 +37,7 @@ internal static class AuthorCreditRepair
                 .Where(details => details is { HasStructuredAuthors: true, Authors.Length: > 0 })
                 .Select(details => details!.Authors).ToArray();
             var fromWook = book.ExternalLinks.Any(link => link.Notes == "Metadata fetched from" &&
-                WookCatalogue.IsWookAddress(link.Url));
+                WookSource.Matches(link.Url));
 
             repaired += await RepairBookAsync(database, book, evidence, fromWook, logger, cancellationToken);
         }
@@ -60,7 +59,7 @@ internal static class AuthorCreditRepair
             if (!BylineSeparators.Any(legacy.AuthorName.Contains) && !legacy.AuthorName.Contains(':'))
                 continue;
 
-            var annotation = fromWook ? WookCatalogue.IllustrationCredit().Match(legacy.AuthorName) : null;
+            var annotation = fromWook ? WookSource.IllustrationCredit().Match(legacy.AuthorName) : null;
             var byline = annotation is { Success: true }
                 ? legacy.AuthorName[..annotation.Index].Trim()
                 : legacy.AuthorName;

@@ -30,8 +30,8 @@ public partial class HttpApplicationTests
         {
             var search = new WookReaderFixture((url, _) => Task.FromResult(url.AbsolutePath switch
             {
-                "/pesquisa" => new WookPage(url.AbsoluteUri, 200, WookSearchHtml),
-                "/" + WookIllustrated or "/livro/ensaio-sobre-a-cegueira-ilustrado/32256945" => new WookPage(WookCanonical, 200, WookProductHtml),
+                "/pesquisa" => new WookResponse(url.AbsoluteUri, 200, WookSearchHtml),
+                "/" + WookIllustrated or "/livro/ensaio-sobre-a-cegueira-ilustrado/32256945" => new WookResponse(WookCanonical, 200, WookProductHtml),
                 _ => throw new InvalidOperationException("Unexpected Wook address.")
             }));
             var secondary = new ExternalProviderFixture("bookFixture", (_, _, _, _, _) =>
@@ -130,7 +130,7 @@ public partial class HttpApplicationTests
         var directory = Directory.CreateTempSubdirectory("bibliotheca-wook-failures-");
         try
         {
-            var page = new WookPage("https://www.wook.pt/pesquisa", 200,
+            var page = new WookResponse("https://www.wook.pt/pesquisa", 200,
                 "<main><p>Não foram encontrados resultados.</p></main>");
             var reader = new WookReaderFixture((_, token) =>
             {
@@ -190,7 +190,9 @@ public partial class HttpApplicationTests
         }
     }
 
-    private sealed class WookReaderFixture(Func<Uri, CancellationToken, Task<WookPage>> read) : HttpMessageHandler
+    private sealed record WookResponse(string Url, int Status, string Html);
+
+    private sealed class WookReaderFixture(Func<Uri, CancellationToken, Task<WookResponse>> read) : HttpMessageHandler
     {
         public List<Uri> Requests { get; } = [];
 

@@ -75,7 +75,7 @@ public class FetchController : Controller
             var lines = System.IO.File.ReadAllLines(file);
             var url = lines[0].Replace("<!--", string.Empty).Replace("-->", string.Empty).Trim();
             var content = System.IO.File.ReadAllText(file);
-            var book = WookCatalogue.ParseSavedProduct(url, content);
+            var book = LegacyWookSnapshot.ParseSavedProduct(url, content);
             var isbn = book.Isbn.Replace("-", string.Empty);
             try
             {

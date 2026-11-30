@@ -283,7 +283,7 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
         if (book.BookId != 0)
         {
             var repaired = await AuthorCreditRepair.RepairBookAsync(_dbContext, book, evidence,
-                WookCatalogue.IsWookAddress(args.Book.Url), null, cancellationToken);
+                WookSource.Matches(args.Book.Url), null, cancellationToken);
             changed |= repaired > 0;
             incompleteProfiles.RemoveAll(author => !book.Authors.Contains(author));
         }

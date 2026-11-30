@@ -16,7 +16,7 @@ public class WookMetadataTests
     public void EmptySearchIsReportedAsNotFound()
     {
         var html = "<main><p>NÃO ENCONTROU O QUE PROCURA?</p></main>";
-        var book = WookCatalogue.ParseSavedProduct(
+        var book = LegacyWookSnapshot.ParseSavedProduct(
             "https://www.wook.pt/pesquisa?keyword=9722514091", html);
 
         Assert.False(book.Success);
@@ -26,7 +26,7 @@ public class WookMetadataTests
     public void UnrecognizedSearchIsReportedAsProviderFailure()
     {
         var html = "<main><h1>Please verify your browser</h1></main>";
-        Assert.Throws<InvalidDataException>(() => WookCatalogue.ParseSavedProduct(
+        Assert.Throws<InvalidDataException>(() => LegacyWookSnapshot.ParseSavedProduct(
             "https://www.wook.pt/pesquisa?keyword=9722514091", html));
     }
 
@@ -35,7 +35,7 @@ public class WookMetadataTests
     {
         var html = ProductHtml("978-0140328721");
 
-        var book = WookCatalogue.ParseSavedProduct("https://example.invalid/product", html);
+        var book = LegacyWookSnapshot.ParseSavedProduct("https://example.invalid/product", html);
 
         Assert.True(book.Success);
         Assert.Equal("Matilda", book.Title);
@@ -60,7 +60,7 @@ public class WookMetadataTests
             e <a href="/autor/ursula-le-guin/3">Le Guin, Ursula</a>; Ilustração:
             """);
 
-        var book = WookCatalogue.ParseSavedProduct("https://www.wook.pt/livro/edition/123", html);
+        var book = LegacyWookSnapshot.ParseSavedProduct("https://www.wook.pt/livro/edition/123", html);
 
         Assert.True(book.HasStructuredAuthors);
         Assert.Equal(new[] { "J. K. Rowling", "John Tiffany", "Le Guin, Ursula" }, book.Authors);

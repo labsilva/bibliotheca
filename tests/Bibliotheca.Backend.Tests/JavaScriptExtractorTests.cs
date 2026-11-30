@@ -631,7 +631,7 @@ public class JavaScriptExtractorTests
     }
 
     [ExtractorBrowserFact]
-    public async Task WookPilotMatchesCatalogueAndNavigatesToCoverWithProductReferer()
+    public async Task WookPackageReadsMetadataAndNavigatesToCoverWithProductReferer()
     {
         const string isbn = "9780140328721";
         const string origin = "https://www.wook.pt";
@@ -642,7 +642,6 @@ public class JavaScriptExtractorTests
         const string image = imageOrigin + "/covers/matilda.png";
         var coverBytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=");
         var productHtml = $"""<meta property="og:image" content="{image}">""" + WookMetadataTests.ProductHtml(isbn);
-        var expected = WookCatalogue.ReadProduct(productHtml, new Uri(product));
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Directory"] = Path.Combine(AppContext.BaseDirectory, "provider-fixtures"),
@@ -688,25 +687,25 @@ public class JavaScriptExtractorTests
         var fetcher = new JavaScriptExtractorFetcher(definition, runtime);
         var book = await fetcher.FetchBookAsync(isbn, default);
         Assert.True(book.Success);
-        Assert.Equal(expected.Isbn, book.Isbn);
-        Assert.Equal(expected.Title, book.Title);
-        Assert.Equal(expected.Subtitle, book.Subtitle);
-        Assert.Equal(expected.Authors, book.Authors);
-        Assert.Equal(expected.HasStructuredAuthors, book.HasStructuredAuthors);
-        Assert.Equal(expected.Publisher, book.PublishedBy);
-        Assert.Equal(expected.PublishedOn, book.PublishedOn);
-        Assert.Equal(expected.Collection, book.Metadata[FetchedBook.FetchedBookMetadataCollection]);
-        Assert.Equal(expected.Pages, book.Metadata[FetchedBook.FetchedBookMetadataTotalPages]);
-        Assert.Equal(expected.Language, book.Metadata[FetchedBook.FetchedBookMetadataLanguage]);
-        Assert.Equal(expected.Synopsis, book.Metadata[FetchedBook.FetchedBookMetadataSynopsis]);
-        Assert.Equal(expected.Genres, Assert.IsType<string[]>(book.Metadata[FetchedBook.FetchedBookMetadataGenres]));
+        Assert.Equal(isbn, book.Isbn);
+        Assert.Equal("Matilda", book.Title);
+        Assert.Equal("A novel", book.Subtitle);
+        Assert.Equal(new[] { "Roald Dahl" }, book.Authors);
+        Assert.False(book.HasStructuredAuthors);
+        Assert.Equal("Test publisher", book.PublishedBy);
+        Assert.Equal(new DateTime(1988, 3, 1), book.PublishedOn);
+        Assert.Equal("Children's classics", book.Metadata[FetchedBook.FetchedBookMetadataCollection]);
+        Assert.Equal("240", book.Metadata[FetchedBook.FetchedBookMetadataTotalPages]);
+        Assert.Equal("Português", book.Metadata[FetchedBook.FetchedBookMetadataLanguage]);
+        Assert.Equal("A young reader discovers her powers.", book.Metadata[FetchedBook.FetchedBookMetadataSynopsis]);
+        Assert.Equal(new[] { "Fantasy" }, Assert.IsType<string[]>(book.Metadata[FetchedBook.FetchedBookMetadataGenres]));
         Assert.Equal([search, wrong, product], requests);
 
         requests.Clear();
         direct = true;
         var cover = await fetcher.FetchCoverAsync(isbn, default);
         Assert.True(cover.Success);
-        Assert.Equal(expected.CoverUrl, cover.Url);
+        Assert.Equal(image, cover.Url);
         Assert.Equal("image/png", cover.MimeType);
         Assert.Equal(coverBytes, cover.Image);
         Assert.Equal([search, product, image], requests);

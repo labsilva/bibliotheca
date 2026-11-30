@@ -1,0 +1,307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Bibliotheca extractor manifest v1",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9-]{0,63}$"
+    },
+    "contractVersion": {
+      "const": 1
+    },
+    "entry": {
+      "const": "extract.js"
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "metadata",
+          "cover",
+          "editionSearch",
+          "editionResolve",
+          "authorBiography",
+          "authorProfile"
+        ]
+      },
+      "uniqueItems": true,
+      "minItems": 1
+    },
+    "navigationOrigins": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^https://[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+$"
+      },
+      "uniqueItems": true
+    },
+    "resourceOrigins": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^https://[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+$"
+      },
+      "uniqueItems": true
+    },
+    "optionalResourceOrigins": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 256,
+        "pattern": "^https://[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+$"
+      },
+      "uniqueItems": true
+    },
+    "requireAuthorEvidence": {
+      "type": "boolean"
+    },
+    "api": {
+      "type": "object",
+      "properties": {
+        "providerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[A-Za-z][A-Za-z0-9-]{0,63}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "minimumIntervalMs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60000
+        },
+        "contactIntervalMs": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60000
+        },
+        "requiresCredential": {
+          "type": "boolean"
+        },
+        "authorKeyPattern": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        }
+      },
+      "required": [
+        "providerId",
+        "name"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "contactIntervalMs": [
+          "minimumIntervalMs"
+        ]
+      }
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "priority": {
+      "type": "integer"
+    },
+    "coverPriority": {
+      "type": "integer"
+    },
+    "coverRequiresOptionalOrigin": {
+      "type": "boolean"
+    },
+    "authorEvidence": {
+      "type": "object",
+      "properties": {
+        "linkSelector": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "nameSelector": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "profilePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "editionPath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "creditFragmentPrefix": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^#"
+        },
+        "readJsonLd": {
+          "type": "boolean"
+        },
+        "acceptEditionReference": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "linkSelector"
+      ],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "creditFragmentPrefix": [
+          "profilePath"
+        ]
+      }
+    },
+    "authorRefresh": {
+      "type": "object",
+      "properties": {
+        "order": {
+          "type": "integer"
+        },
+        "runWithExistingBiography": {
+          "type": "boolean"
+        },
+        "reportAmbiguity": {
+          "type": "boolean"
+        },
+        "replaceShortBiographyUnder": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16384
+        },
+        "replaceBiographySourceOrigin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^https://[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+$"
+        },
+        "replacementLengthMultiplier": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10
+        },
+        "editionUrlTemplate": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "pattern": "^https://.+\\{id\\}$"
+        },
+        "preserveBiographyOrigin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^https://[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+$"
+        },
+        "fallbackBiographyOrigin": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "pattern": "^https://[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+$"
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "dependentRequired": {
+        "replaceShortBiographyUnder": [
+          "replaceBiographySourceOrigin"
+        ],
+        "preserveBiographyOrigin": [
+          "fallbackBiographyOrigin"
+        ],
+        "fallbackBiographyOrigin": [
+          "preserveBiographyOrigin"
+        ]
+      }
+    }
+  },
+  "required": [
+    "id",
+    "contractVersion",
+    "entry",
+    "operations",
+    "navigationOrigins",
+    "resourceOrigins"
+  ],
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "api"
+        ]
+      },
+      "then": {
+        "properties": {
+          "navigationOrigins": {
+            "maxItems": 0
+          },
+          "operations": {
+            "items": {
+              "enum": [
+                "editionSearch",
+                "editionResolve",
+                "authorProfile"
+              ]
+            }
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "navigationOrigins": {
+            "minItems": 1
+          },
+          "operations": {
+            "items": {
+              "enum": [
+                "metadata",
+                "cover",
+                "editionSearch",
+                "editionResolve",
+                "authorBiography"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "operations": {
+            "contains": {
+              "const": "authorProfile"
+            }
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "api"
+        ],
+        "properties": {
+          "api": {
+            "required": [
+              "authorKeyPattern"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}

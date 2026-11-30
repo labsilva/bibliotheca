@@ -224,9 +224,9 @@ and API packages can also implement `authorProfile`.
 Invalid enabled manifests prevent startup so configuration errors can be
 corrected before serving traffic.
 
-The script defines `async function extract(host, operation, isbn)`.
-The input ISBN is a canonical ISBN-13. Return `null` when there is no match.
-A matching result contains `isbn` and `title`. Optional fields include
+The script defines `async function extract(host, operation, input)`.
+For `metadata` and `cover`, the input is a canonical ISBN-13. Return `null`
+when there is no match. A matching result contains `isbn` and `title`. Optional fields include
 `authors` (an array of names), `publisher`, `publishedOn` (YYYY-MM-DD),
 `synopsis`, `language`, `pages` (a positive integer), `subtitle`,
 `collection`, `genres` (an array of strings) and `hasStructuredAuthors`. For a cover,
@@ -259,6 +259,17 @@ resource redirects can still retain the initiating URL in Chromium. Intermediate
 redirect cookies are not replayed. Service workers and WebSockets are blocked.
 The backend owns the execution deadline, result validation, priority,
 fallback and persistence.
+
+The examples below show the value passed as `input`.
+
+| Operation | Example input |
+| --- | --- |
+| `metadata`, `cover` | `"9780140328721"` |
+| `editionSearch` | `{"title":"Matilda","author":"Roald Dahl","limit":5}` |
+| `editionResolve` | `{"externalId":"provider-specific-id","limit":1}` |
+| `authorBiography` | `{"name":"Roald Dahl","editions":[{"isbn":"9780140328721"}]}` |
+| `authorProfile` by key | `{"sourceAuthorKey":"/authors/OL34184A","name":"Roald Dahl"}` |
+| `authorProfile` by edition | `{"isbn":"9780140328721","title":"Matilda","authors":["Roald Dahl"],"includeBiography":true}` |
 
 ## Check a package without writing to the catalogue
 
@@ -308,3 +319,50 @@ The backend test suite exercises the manifest, redirect policy and result
 contract. Install the Chromium version that matches the backend Playwright
 package and set `BIBLIOTHECA_EXTRACTOR_BROWSER_TESTS=1` to also run the
 browser extractor tests with local HTTP response fixtures.
+
+## Deployment limits
+
+The manifest declares what a package can request. Deployment configuration
+approves enabled operations, origins and credential bindings. The API shares
+the following limits across browser and API extractors. Set lower ceilings
+under `Extractors:Limits` using settings such as
+`Extractors__Limits__ConcurrentExecutions=2`.
+
+| Setting | Default and maximum |
+| --- | ---: |
+| `ConcurrentExecutions` | 4 |
+| `ConcurrentRequests` | 8 |
+| `ApiRequests` per execution | 48 |
+| `BrowserRequests` per execution | 128 |
+| `ResponseBytes` per non-image response | 2,097,152 |
+| `CoverBytes` per image response | 5,242,880 |
+| `ApiTimeoutSeconds` | 60 |
+| `BrowserTimeoutSeconds` | 15 |
+
+The per-package request interval defaults to 25 ms. Set
+`Extractors__Limits__MinimumRequestIntervalMs` between 25 and 60,000 ms
+to slow all packages. A package can declare a longer interval. Redirect
+hops count against the request budget.
+
+## Validate package changes
+
+Use the [version 1 JSON Schema](../extractors/contracts/manifest-v1.schema.json)
+to validate a manifest. The [Wook manifest](../extractors/wook/manifest.json)
+shows the browser contract. The
+[Open Library manifest](../extractors/openlibrary/manifest.json) shows the API
+contract, including author profile lookup. Persisted author references pair the
+provider ID with the key. The database upgrade assigns Open Library to
+recognizable historical keys and preserves unrecognized keys for lookup when
+exactly one enabled package claims the key.
+
+CI validates all eight bundled manifests against the schema and deployment
+approvals. The Docker smoke test builds and starts the combined image and
+the split API with its Playwright services. It checks the packaged inventory
+and runs Google Books edition search, Wook metadata, and Amazon and ISBNdb
+cover extraction with deterministic upstream fixtures.
+
+```sh
+python3 -m pip install jsonschema==4.25.1
+python3 scripts/validate-extractor-manifests.py
+bash scripts/smoke-extractor-images.sh
+```

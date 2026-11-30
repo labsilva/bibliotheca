@@ -11,6 +11,9 @@ public interface IAuthorProfileLookup
     Task<IReadOnlyDictionary<string, AuthorProfile>> FindProfilesAsync(
         FetchedBook book, IReadOnlyList<string> authors, CancellationToken cancellationToken);
 
+    Task<AuthorProfile?> FindProfileByReferenceAsync(string? providerId, string sourceAuthorKey, string authorName,
+        CancellationToken cancellationToken) => FindProfileByKeyAsync(sourceAuthorKey, authorName, cancellationToken);
+
     Task<AuthorProfile?> FindProfileByKeyAsync(string sourceAuthorKey, string authorName, CancellationToken cancellationToken) =>
         Task.FromResult<AuthorProfile?>(null);
 }
@@ -18,11 +21,15 @@ public interface IAuthorProfileLookup
 public sealed record AuthorProfile(string? SourceAuthorKey, string? PhotoUrl, string? Biography, string? BiographySourceUrl)
 {
     [System.Text.Json.Serialization.JsonIgnore]
+    public string? SourceAuthorProviderId { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
     internal Bibliotheca.Backend.Extractors.AuthorRefreshSettings? RefreshSettings { get; init; }
 
     public bool ApplyTo(Author author, bool refreshBiography = false)
     {
-        if (author.SourceAuthorKey is not null && author.SourceAuthorKey != SourceAuthorKey)
+        if (author.SourceAuthorKey is not null && (author.SourceAuthorKey != SourceAuthorKey ||
+            author.SourceAuthorProviderId is not null && author.SourceAuthorProviderId != SourceAuthorProviderId))
             return false;
 
         var changed = false;
@@ -46,6 +53,12 @@ public sealed record AuthorProfile(string? SourceAuthorKey, string? PhotoUrl, st
 
         if (changed)
             author.SourceAuthorKey ??= SourceAuthorKey;
+        if (author.SourceAuthorKey is not null && author.SourceAuthorProviderId is null &&
+            SourceAuthorProviderId is not null)
+        {
+            author.SourceAuthorProviderId = SourceAuthorProviderId;
+            changed = true;
+        }
         return changed;
     }
 

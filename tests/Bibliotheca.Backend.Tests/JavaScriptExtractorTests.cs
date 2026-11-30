@@ -592,7 +592,6 @@ public class JavaScriptExtractorTests
                 ? new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(api + "/private") } }
                 : new(HttpStatusCode.OK) { Content = new StringContent("{}") };
         }), new ConfigurationBuilder().Build(), NullLogger<ApiExtractorRuntime>.Instance);
-        using var lifetime = runtime;
         var manifest = new ExtractorManifest("fixture", 1, "extract.js", ["editionSearch"], [],
             [api, other], Api: new("fixture", "Fixture", RequiresCredential: true));
         var definition = new ExtractorDefinition(manifest, """

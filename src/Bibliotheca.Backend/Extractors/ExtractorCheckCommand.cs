@@ -122,7 +122,7 @@ internal static class ExtractorCheckCommand
         if (operation == "authorProfile")
         {
             var lookup = services.GetRequiredService<IAuthorProfileLookup>();
-            return Outcome.FromCount(await lookup.FindProfileByKeyAsync(options["--id"][0], options["--name"][0], token)
+            return Outcome.FromCount(await lookup.FindProfileByReferenceAsync(definition.Manifest.Api?.ProviderId, options["--id"][0], options["--name"][0], token)
                 is null ? 0 : 1);
         }
 

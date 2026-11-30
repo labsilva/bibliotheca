@@ -7,12 +7,12 @@ using Microsoft.Playwright;
 
 namespace Bibliotheca.Backend.Extractors;
 
-internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHttpClientFactory clients, ILogger<ExtractorRuntime>? logger = null)
+internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHttpClientFactory clients, ILogger<ExtractorRuntime>? logger = null,
+    ExtractorExecutionPolicy? executionPolicy = null)
     : PlaywrightFetcher(options)
 {
     public const string ClientName = "JavaScriptExtractors";
-    private static readonly TimeSpan ExecutionLimit = TimeSpan.FromSeconds(15);
-    private static readonly SemaphoreSlim BrowserSlots = new(4);
+    private readonly ExtractorExecutionPolicy policy = executionPolicy ?? ExtractorExecutionPolicy.Default;
     private static readonly TimeSpan CleanupLimit = TimeSpan.FromSeconds(2);
 
     public Task<ExtractorResult?> RunAsync(ExtractorDefinition definition, string operation, string isbn,
@@ -36,17 +36,15 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
         Func<string, ExtractorSession, T?> parse, CancellationToken cancellationToken) where T : class
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        deadline.CancelAfter(ExecutionLimit);
+        deadline.CancelAfter(policy.BrowserTimeout);
         using var hardStop = new CancellationTokenSource();
         using var registration = deadline.Token.Register(() => hardStop.CancelAfter(CleanupLimit));
-        var slotAcquired = false;
         try
         {
-            await BrowserSlots.WaitAsync(deadline.Token);
-            slotAcquired = true;
+            using var slot = await policy.EnterExecutionAsync(deadline.Token);
             using var client = clients.CreateClient(ClientName);
             return await WithBrowserAsync(browser =>
-                RunInBrowserAsync(browser, client, definition, operation, input, parse, deadline.Token, logger),
+                RunInBrowserAsync(browser, client, definition, operation, input, parse, deadline.Token, logger, policy),
                 hardStop.Token, waitForCleanup: true);
         }
         catch (Exception)
@@ -59,20 +57,16 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
             }
             throw;
         }
-        finally
-        {
-            if (slotAcquired) BrowserSlots.Release();
-        }
     }
 
     internal static Task<ExtractorResult?> RunInBrowserAsync(IBrowser browser, HttpClient client,
         ExtractorDefinition definition, string operation, string isbn, CancellationToken token, ILogger? logger = null) =>
         RunInBrowserAsync(browser, client, definition, operation, isbn,
-            (json, session) => ExtractorResult.Parse(json, isbn, session.Source, session.Cover), token, logger);
+            (json, session) => ExtractorResult.Parse(json, isbn, session.Source, session.Cover), token, logger, ExtractorExecutionPolicy.Default);
 
     private static async Task<T?> RunInBrowserAsync<T>(IBrowser browser, HttpClient client,
         ExtractorDefinition definition, string operation, string input, Func<string, ExtractorSession, T?> parse,
-        CancellationToken token, ILogger? logger) where T : class
+        CancellationToken token, ILogger? logger, ExtractorExecutionPolicy policy) where T : class
     {
         token.ThrowIfCancellationRequested();
         var context = await browser.NewContextAsync(new()
@@ -89,7 +83,7 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
             token.ThrowIfCancellationRequested();
             await context.RouteWebSocketAsync("**/*", socket => _ = socket.CloseAsync());
             var page = await context.NewPageAsync();
-            session = new ExtractorSession(context, page, client, definition.Manifest, operation, sessionStop.Token, logger);
+            session = new ExtractorSession(context, page, client, definition.Manifest, operation, sessionStop.Token, logger, policy);
             await session.ConfigureBrowserAsync();
             string json;
             try

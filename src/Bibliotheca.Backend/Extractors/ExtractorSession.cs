@@ -5,7 +5,7 @@ using Microsoft.Playwright;
 namespace Bibliotheca.Backend.Extractors;
 
 internal sealed class ExtractorSession(IBrowserContext context, IPage page, HttpClient client,
-    ExtractorManifest manifest, string operation, CancellationToken token, ILogger? logger)
+    ExtractorManifest manifest, string operation, CancellationToken token, ILogger? logger, ExtractorExecutionPolicy policy)
 {
     internal const string HostBindings = """
         goto: async url => parse(await call("goto", url, "")),
@@ -20,8 +20,8 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         downloadImage: async (url, mode = "") => parse(await call("downloadImage", url, mode))
         """;
 
-    private const int MaxDocumentBytes = 2 * 1024 * 1024;
-    private const int MaxRequests = 128;
+    private readonly Func<CancellationToken, ValueTask<IDisposable>> requestGate =
+        policy.RequestGate(manifest.Id, policy.BrowserRequests);
     private readonly object hostCalls = new();
     private Task<string>? pending;
     private int calls;
@@ -91,7 +91,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
                 return;
             }
 
-            if (Interlocked.Increment(ref requests) > MaxRequests ||
+            if (Interlocked.Increment(ref requests) > policy.BrowserRequests ||
                 request.Method is not ("GET" or "HEAD" or "POST" or "OPTIONS") ||
                 request.PostDataBuffer is { Length: > 65_536 })
             {
@@ -108,9 +108,9 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
             var response = mainNavigation && canonicalResponse is { } cached && cached.Url == url
                 ? cached
                 : await ExtractorTransport.SendAsync(client, url, origins,
-                    downloadingCover ? CoverDownloader.MaxCoverBytes : MaxDocumentBytes,
+                    downloadingCover ? policy.CoverBytes : policy.ResponseBytes,
                     new HttpMethod(request.Method), request.PostDataBuffer, headers, token,
-                    sameOriginRedirects: true, rejectRedirects: downloadingCover, canonicalNavigation: explicitNavigation);
+                    sameOriginRedirects: true, rejectRedirects: downloadingCover, canonicalNavigation: explicitNavigation, requestGate: requestGate);
             if (explicitNavigation && response.Url != url && response.Status is >= 200 and < 300 &&
                 response.MediaType?.ToLowerInvariant() is ("text/html" or "application/xhtml+xml"))
             {
@@ -389,9 +389,10 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         {
             var cover = mode == "navigate"
                 ? await DownloadNavigatedCoverAsync(image)
-                : await CoverDownloader.DownloadInPageAsync(page, image.AbsoluteUri);
+                : await CoverDownloader.DownloadInPageAsync(page, image.AbsoluteUri, policy.CoverBytes);
             token.ThrowIfCancellationRequested();
-            if (!cover.Success || Source != product || cover.Image is not { Length: > 0 and <= CoverDownloader.MaxCoverBytes } ||
+            if (!cover.Success || Source != product || cover.Image is not { Length: > 0 } ||
+                cover.Image.Length > policy.CoverBytes ||
                 !IsCoverMediaType(cover.MimeType))
                 return "false";
 

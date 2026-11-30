@@ -20,7 +20,7 @@ internal sealed class ExtractorTransport
     public static async Task<ExtractorResponse> SendAsync(HttpClient client, Uri url,
         IReadOnlyCollection<string> origins, int limit, HttpMethod method, byte[]? data,
         IReadOnlyDictionary<string, string>? headers, CancellationToken token, bool sameOriginRedirects = false, bool rejectRedirects = false,
-        bool canonicalNavigation = false)
+        bool canonicalNavigation = false, Func<CancellationToken, ValueTask<IDisposable>>? requestGate = null)
     {
         var originalOrigin = url.GetLeftPart(UriPartial.Authority);
         for (var redirects = 0; redirects <= 5; redirects++)
@@ -38,6 +38,7 @@ internal sealed class ExtractorTransport
                     else request.Headers.TryAddWithoutValidation(name, value);
                 }
             }
+            using var slot = requestGate is null ? null : await requestGate(token);
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
             var status = (int)response.StatusCode;
             if (status is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } location)

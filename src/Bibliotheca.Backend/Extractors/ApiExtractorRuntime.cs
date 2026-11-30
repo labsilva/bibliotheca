@@ -1,9 +1,7 @@
-using System.Collections.Concurrent;
 using System.Net;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
-using System.Threading.RateLimiting;
 using Bibliotheca.Backend.Services;
 using Microsoft.AspNetCore.WebUtilities;
 
@@ -14,31 +12,39 @@ internal sealed record ApiExtractorSettings(string ProviderId, string Name, int 
 internal sealed record ApiCredentialSettings(string Origin, string Mode, string? Parameter = null, string? PathPrefix = null);
 internal sealed record ApiRequestOptions(string? Method = null, JsonElement? Body = null, int? TimeoutMs = null);
 
-internal sealed class ApiExtractorRuntime(IHttpClientFactory clients, IConfiguration configuration, ILogger<ApiExtractorRuntime> logger)
-    : IDisposable
+internal sealed class ApiExtractorRuntime(IHttpClientFactory clients, IConfiguration configuration, ILogger<ApiExtractorRuntime> logger,
+    ExtractorExecutionPolicy? executionPolicy = null)
 {
     private const string Bindings = """
         http: async (url, options = {}) => parse(await call("http", url, stringify(options))),
         isbn: async value => parse(await call("isbn", value ?? "", "")),
         fail: async status => await call("fail", String(status ?? 0), "")
         """;
-    private readonly ConcurrentDictionary<string, Lazy<TokenBucketRateLimiter>> limiters = new(StringComparer.Ordinal);
+    private readonly ExtractorExecutionPolicy policy = executionPolicy ?? ExtractorExecutionPolicy.Default;
 
     internal async Task<string> RunAsync(ExtractorDefinition definition, string operation, object input,
-        string? credential, CancellationToken token)
+        string? credential, CancellationToken cancellationToken)
     {
+        using var executionDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        executionDeadline.CancelAfter(policy.ApiTimeout);
+        var token = executionDeadline.Token;
         var api = definition.Manifest.Api!;
         var contact = configuration[$"ExternalEditionSearch:Providers:{api.ProviderId}:ContactEmail"];
         if (!System.Net.Mail.MailAddress.TryCreate(contact, out var address) || address.Address != contact) contact = null;
         var interval = contact is null ? api.MinimumIntervalMs : api.ContactIntervalMs ?? api.MinimumIntervalMs;
         using var client = clients.CreateClient(api.ProviderId);
-        var requests = 0;
+        var requestGate = policy.RequestGate(definition.Manifest.Id, policy.ApiRequests, interval);
         ExceptionDispatchInfo? failure = null;
         try
         {
+            using var execution = await policy.EnterExecutionAsync(token);
             return await JintExtractorExecutor.EvaluateAsync(definition.Script, operation,
                 JsonSerializer.Serialize(input, AuthorBiographyResult.JsonOptions), CallAsync, token, definition.Manifest.Id,
                 logger, structuredInput: true, hostBindings: Bindings);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && token.IsCancellationRequested)
+        {
+            throw new TimeoutException("API extractor exceeded its deadline.");
         }
         catch (Jint.Runtime.PromiseRejectedException) when (Volatile.Read(ref failure) is { } error && !token.IsCancellationRequested)
         {
@@ -73,7 +79,7 @@ internal sealed class ApiExtractorRuntime(IHttpClientFactory clients, IConfigura
 
         async Task<string> SendAsync(string address, string options)
         {
-            if (Interlocked.Increment(ref requests) > 48 || address.Length > 8192 || options.Length > 65536 ||
+            if (address.Length > 8192 || options.Length > 65536 ||
                 !Uri.TryCreate(address, UriKind.Absolute, out var url) ||
                 !ExtractorDefinition.Allows(url, definition.Manifest.ResourceOrigins) || url.Fragment.Length != 0)
                 throw new InvalidDataException("API extractor exceeded its request policy.");
@@ -112,23 +118,9 @@ internal sealed class ApiExtractorRuntime(IHttpClientFactory clients, IConfigura
             if (parameters.TimeoutMs is { } timeout) deadline.CancelAfter(Math.Clamp(timeout, 1, 30_000));
             try
             {
-                if (interval > 0)
-                {
-                    var limiter = limiters.GetOrAdd(api.ProviderId, _ => new(() => new TokenBucketRateLimiter(new()
-                    {
-                        TokenLimit = 1,
-                        TokensPerPeriod = 1,
-                        ReplenishmentPeriod = TimeSpan.FromMilliseconds(interval),
-                        AutoReplenishment = true,
-                        QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
-                        QueueLimit = 32
-                    }))).Value;
-                    using var lease = await limiter.AcquireAsync(1, deadline.Token);
-                    if (!lease.IsAcquired) return Serialize(429);
-                }
                 var response = await ExtractorTransport.SendAsync(client, url, definition.Manifest.ResourceOrigins,
-                    2 * 1024 * 1024, method, parameters.Body is { } body ? Encoding.UTF8.GetBytes(body.GetRawText()) : null,
-                    headers, deadline.Token, rejectRedirects: true);
+                    policy.ResponseBytes, method, parameters.Body is { } body ? Encoding.UTF8.GetBytes(body.GetRawText()) : null,
+                    headers, deadline.Token, rejectRedirects: true, requestGate: requestGate);
                 if (response.Status is < 200 or >= 300) return Serialize(response.Status);
                 if (credential is { Length: > 0 } && Encoding.UTF8.GetString(response.Body).Contains(credential, StringComparison.Ordinal))
                     throw new InvalidDataException("API extractor response contains a credential.");
@@ -146,9 +138,4 @@ internal sealed class ApiExtractorRuntime(IHttpClientFactory clients, IConfigura
         static string Serialize(int status, JsonElement? body = null) => JsonSerializer.Serialize(new { status, body });
     }
 
-    public void Dispose()
-    {
-        foreach (var limiter in limiters.Values)
-            if (limiter.IsValueCreated) limiter.Value.Dispose();
-    }
 }

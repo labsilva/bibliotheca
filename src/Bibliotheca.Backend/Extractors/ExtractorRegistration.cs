@@ -36,6 +36,7 @@ internal static class ExtractorRegistration
         services.AddHttpClient(ExtractorRuntime.ClientName)
             .ConfigurePrimaryHttpMessageHandler(ExtractorTransport.CreateHandler)
             .RemoveAllLoggers();
+        services.AddSingleton(_ => new ExtractorExecutionPolicy(settings.GetSection("Limits")));
         services.AddSingleton<ExtractorRuntime>();
         services.AddSingleton<ExtractorFactory>();
         foreach (var definition in definitions) services.AddSingleton(definition);
@@ -58,7 +59,8 @@ internal static class ExtractorRegistration
         }
 
         services.AddSingleton(provider => new ApiExtractorRuntime(provider.GetRequiredService<IHttpClientFactory>(),
-            configuration, provider.GetRequiredService<ILogger<ApiExtractorRuntime>>()));
+            configuration, provider.GetRequiredService<ILogger<ApiExtractorRuntime>>(),
+            provider.GetRequiredService<ExtractorExecutionPolicy>()));
         services.AddSingleton(provider => new ApiAuthorProfileExtractor(definitions,
             provider.GetRequiredService<ApiExtractorRuntime>(), configuration));
         services.AddSingleton<IAuthorPhotoLookup>(provider => provider.GetRequiredService<ApiAuthorProfileExtractor>());

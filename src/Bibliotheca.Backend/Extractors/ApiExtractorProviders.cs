@@ -93,20 +93,24 @@ internal sealed class ApiAuthorProfileExtractor(IEnumerable<ExtractorDefinition>
         return results;
     }
 
-    public async Task<AuthorProfile?> FindProfileByKeyAsync(string sourceAuthorKey, string authorName, CancellationToken token)
+    public Task<AuthorProfile?> FindProfileByKeyAsync(string sourceAuthorKey, string authorName, CancellationToken token) =>
+        FindProfileByReferenceAsync(null, sourceAuthorKey, authorName, token);
+
+    public async Task<AuthorProfile?> FindProfileByReferenceAsync(string? providerId, string sourceAuthorKey, string authorName,
+        CancellationToken token)
     {
-        foreach (var definition in packages)
-        {
-            if (!MatchesKey(definition, sourceAuthorKey)) continue;
-            var json = await runtime.RunAsync(definition, "authorProfile", new { sourceAuthorKey, name = authorName },
-                Credential(definition), token);
-            var profile = JsonSerializer.Deserialize<AuthorProfile>(json, AuthorBiographyResult.JsonOptions);
-            if (profile is null) continue;
-            if (profile.SourceAuthorKey != sourceAuthorKey)
-                throw new InvalidDataException("API extractor returned a different author key.");
-            return Validate(profile, definition);
-        }
-        return null;
+        // Unqualified keys only dispatch when exactly one package accepts the legacy format.
+        var candidates = packages.Where(definition => (providerId is null ||
+                definition.Manifest.Api!.ProviderId == providerId) && MatchesKey(definition, sourceAuthorKey)).Take(2).ToArray();
+        if (candidates.Length != 1) return null;
+        var definition = candidates[0];
+        var json = await runtime.RunAsync(definition, "authorProfile", new { sourceAuthorKey, name = authorName },
+            Credential(definition), token);
+        var profile = JsonSerializer.Deserialize<AuthorProfile>(json, AuthorBiographyResult.JsonOptions);
+        if (profile is null) return null;
+        if (profile.SourceAuthorKey != sourceAuthorKey)
+            throw new InvalidDataException("API extractor returned a different author key.");
+        return Validate(profile, definition);
     }
 
     private string? Credential(ExtractorDefinition definition)
@@ -120,7 +124,8 @@ internal sealed class ApiAuthorProfileExtractor(IEnumerable<ExtractorDefinition>
         if (!MatchesKey(definition, profile.SourceAuthorKey) || profile.Biography is { Length: > 16_384 })
             throw new InvalidDataException("API extractor returned invalid author metadata.");
         return profile with { PhotoUrl = ApiEditionExtractor.SafeLink(profile.PhotoUrl),
-            BiographySourceUrl = ApiEditionExtractor.SafeLink(profile.BiographySourceUrl), RefreshSettings = definition.Manifest.AuthorRefresh };
+            BiographySourceUrl = ApiEditionExtractor.SafeLink(profile.BiographySourceUrl),
+            SourceAuthorProviderId = definition.Manifest.Api!.ProviderId, RefreshSettings = definition.Manifest.AuthorRefresh };
     }
 
     private static bool MatchesKey(ExtractorDefinition definition, string? key) =>

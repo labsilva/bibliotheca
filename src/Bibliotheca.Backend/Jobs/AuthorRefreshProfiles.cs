@@ -89,8 +89,9 @@ internal sealed class AuthorRefreshProfiles(ILogger<AuthorRefreshWorker> logger)
     {
         if (author.SourceAuthorKey is { } key)
         {
-            var knownProfile = await lookup.FindProfileByKeyAsync(key, author.AuthorName, cancellationToken).WaitAsync(cancellationToken);
-            return knownProfile?.SourceAuthorKey == key ? knownProfile : null;
+            var knownProfile = await lookup.FindProfileByReferenceAsync(author.SourceAuthorProviderId, key, author.AuthorName, cancellationToken).WaitAsync(cancellationToken);
+            return knownProfile?.SourceAuthorKey == key && (author.SourceAuthorProviderId is null ||
+                knownProfile.SourceAuthorProviderId == author.SourceAuthorProviderId) ? knownProfile : null;
         }
 
         // A legacy profile needs an edition actually linked to this author. Never search by the name alone.
@@ -123,7 +124,8 @@ internal sealed class AuthorRefreshProfiles(ILogger<AuthorRefreshWorker> logger)
                 var profiles = await lookup.FindProfilesAsync(context, context.Authors, cancellationToken).WaitAsync(cancellationToken);
                 if (!profiles.TryGetValue(author.AuthorName, out var candidate) || string.IsNullOrWhiteSpace(candidate.SourceAuthorKey))
                     continue;
-                if (found is not null && found.SourceAuthorKey != candidate.SourceAuthorKey)
+                if (found is not null && (found.SourceAuthorProviderId != candidate.SourceAuthorProviderId ||
+                    found.SourceAuthorKey != candidate.SourceAuthorKey))
                     return null;
                 if (found is null)
                 {

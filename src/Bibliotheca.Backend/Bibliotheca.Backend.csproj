@@ -197,7 +197,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <Content Include="../../extractors/**/*.json;../../extractors/**/*.js"
+    <Content Include="../../extractors/**/*.json;../../extractors/**/*.js" Exclude="../../extractors/contracts/**"
              Link="bundled-extractors/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Remove="Extractors/bundled-extractors.json" />

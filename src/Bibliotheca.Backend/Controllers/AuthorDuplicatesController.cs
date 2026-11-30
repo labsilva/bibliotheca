@@ -129,7 +129,7 @@ public sealed class AuthorDuplicatesController(BibliothecaDbContext database, IL
         database.Authors.AsNoTracking().Where(author => author.AuthorId == pair.FirstAuthorId || author.AuthorId == pair.SecondAuthorId)
             .OrderBy(author => author.AuthorId)
             .Select(author => new AuthorDuplicateProfile(author.AuthorId, author.AuthorName, author.PhotoUrl,
-                author.Biography, author.BiographySourceUrl, author.SourceAuthorKey,
+                author.Biography, author.BiographySourceUrl, author.SourceAuthorKey, author.SourceAuthorProviderId,
                 author.Books.OrderBy(book => book.BookId)
                     .Select(book => new AuthorDuplicateBook(book.BookId, book.Title, book.Isbn)).ToArray()))
             .ToArrayAsync(cancellationToken);
@@ -151,7 +151,7 @@ public sealed class AuthorDuplicatesController(BibliothecaDbContext database, IL
         var keepHasProfile = !string.IsNullOrWhiteSpace(keep.PhotoUrl) || !string.IsNullOrWhiteSpace(keep.Biography) ||
             !string.IsNullOrWhiteSpace(keep.BiographySourceUrl);
         var conflictingIdentity = !string.IsNullOrWhiteSpace(keep.SourceAuthorKey) &&
-            !string.IsNullOrWhiteSpace(remove.SourceAuthorKey) && keep.SourceAuthorKey != remove.SourceAuthorKey;
+            !string.IsNullOrWhiteSpace(remove.SourceAuthorKey) && (keep.SourceAuthorKey != remove.SourceAuthorKey || keep.SourceAuthorProviderId != remove.SourceAuthorProviderId);
         if (!conflictingIdentity)
         {
             // Treat the biography and its citation as one value.
@@ -168,7 +168,10 @@ public sealed class AuthorDuplicatesController(BibliothecaDbContext database, IL
             if (string.IsNullOrWhiteSpace(keep.PhotoUrl))
                 keep.PhotoUrl = remove.PhotoUrl;
             if (!keepHasProfile && string.IsNullOrWhiteSpace(keep.SourceAuthorKey))
+            {
                 keep.SourceAuthorKey = remove.SourceAuthorKey;
+                keep.SourceAuthorProviderId = remove.SourceAuthorProviderId;
+            }
         }
 
         var keptBookIds = keep.Books.Select(book => book.BookId).ToHashSet();
@@ -230,7 +233,7 @@ public sealed record AuthorDuplicateComparison(int Id, string Version, string No
 
 /// <summary>An author and their linked catalogue editions.</summary>
 public sealed record AuthorDuplicateProfile(int Id, string Name, string? PhotoUrl, string? Biography,
-    string? BiographySourceUrl, string? SourceAuthorKey, AuthorDuplicateBook[] Books);
+    string? BiographySourceUrl, string? SourceAuthorKey, string? SourceAuthorProviderId, AuthorDuplicateBook[] Books);
 
 /// <summary>A book credit included in the comparison.</summary>
 public sealed record AuthorDuplicateBook(int Id, string Title, string Isbn);

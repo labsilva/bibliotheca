@@ -5,9 +5,7 @@ namespace Bibliotheca.Backend.Fetchers;
 
 internal static class CoverDownloader
 {
-    public const int MaxCoverBytes = 5 * 1024 * 1024;
-
-    internal static async Task<FetchedCover> DownloadInPageAsync(IPage page, string imageUrl)
+    internal static async Task<FetchedCover> DownloadInPageAsync(IPage page, string imageUrl, int maxCoverBytes)
     {
         // Fetch in the page context, with a streaming limit and without following redirects.
         var result = await page.EvaluateAsync<JsonElement>("""
@@ -24,7 +22,7 @@ internal static class CoverDownloader
                 data += String.fromCharCode(...chunk.subarray(i, i + 8192));
               return {type, data: btoa(data)};
             }
-            """, new { url = imageUrl, limit = MaxCoverBytes });
+            """, new { url = imageUrl, limit = maxCoverBytes });
         if (result.ValueKind != JsonValueKind.Object) return new FetchedCover { Success = false };
         return new FetchedCover { Success = true, Url = imageUrl, MimeType = result.GetProperty("type").GetString()!, Image = Convert.FromBase64String(result.GetProperty("data").GetString()!) };
     }

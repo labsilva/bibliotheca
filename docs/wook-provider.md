@@ -1,14 +1,12 @@
 # Wook external edition search
 
-Wook is disabled until enabled in the backend. It uses the existing external
-edition search settings and needs no API credential. Set these environment
-variables on the API process or API container.
+The bundled Wook manifest enables its search capability and requires no API
+credential. Use these optional overrides on the API process or container.
 
 ```text
-ExternalEditionSearch__Providers__wook__Enabled=true
-ExternalEditionSearch__Providers__wook__Priority=50
-ExternalEditionSearch__Providers__wook__TimeoutSeconds=15
-ExternalEditionSearch__Providers__wook__ResultLimit=10
+Extractors__Providers__wook__EditionSearch__Priority=50
+Extractors__Providers__wook__EditionSearch__TimeoutSeconds=10
+Extractors__Providers__wook__EditionSearch__ResultLimit=10
 ```
 
 Lower priority numbers take precedence when providers return the same ISBN.

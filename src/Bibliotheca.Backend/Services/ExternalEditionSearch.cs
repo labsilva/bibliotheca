@@ -1,4 +1,5 @@
 using Bibliotheca.Backend.Data;
+using Bibliotheca.Backend.Extractors;
 using Bibliotheca.Backend.Options;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
@@ -14,28 +15,19 @@ internal sealed class ExternalEditionSearch(
     ILogger<ExternalEditionSearch> logger) : IExternalEditionSearch
 {
     private IEnumerable<ProviderSettings> GetSettings() =>
-        providers.Select(provider =>
-        {
-            var settings = options.Value.Providers.GetValueOrDefault(provider.Id) ?? new();
-            var credential = string.IsNullOrWhiteSpace(settings.CredentialKey)
-                ? null : configuration[settings.CredentialKey];
-            var state = !settings.Enabled ? "disabled" :
-                (provider.RequiresCredential || !string.IsNullOrWhiteSpace(settings.CredentialKey)) &&
-                    string.IsNullOrWhiteSpace(credential)
-                    ? "requiresConfiguration" : "active";
-            return new ProviderSettings(provider, settings, credential, state);
-        })
-        .OrderBy(entry => entry.Options.Priority)
+        providers.Select(provider => new ProviderSettings(provider,
+            EditionProviderPolicy.Resolve(provider, options.Value.Providers.GetValueOrDefault(provider.Id), configuration)))
+        .OrderBy(entry => entry.Policy.Priority)
         .ThenBy(entry => entry.Provider.Id, StringComparer.Ordinal);
 
-    public IReadOnlyList<ExternalProviderStatus> GetProviders() => GetSettings()
+    public IReadOnlyList<ExternalProviderStatus> GetProviders() => GetSettings().Where(entry => entry.Provider.SupportsSearch)
         .Select(entry => new ExternalProviderStatus(entry.Provider.Id, entry.Provider.Name,
-            entry.State, entry.State == "active"))
+            entry.Policy.State, entry.Policy.State == "active"))
         .ToArray();
 
     public async Task<ExternalEdition?> ResolveAsync(string providerId, string externalId, CancellationToken cancellationToken)
     {
-        var entry = GetSettings().FirstOrDefault(entry => entry.State == "active" &&
+        var entry = GetSettings().FirstOrDefault(entry => entry.Policy.State == "active" &&
             entry.Provider.Id.Equals(providerId, StringComparison.Ordinal));
         if (entry?.Provider is not IExternalEditionResolver resolver)
             return null;
@@ -44,8 +36,8 @@ internal sealed class ExternalEditionSearch(
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(entry.Options.TimeoutSeconds));
-            var edition = await resolver.GetEditionAsync(externalId, entry.Credential, timeout.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(entry.Policy.TimeoutSeconds));
+            var edition = await resolver.GetEditionAsync(externalId, entry.Policy.Credential, timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
             return edition?.ExternalId == externalId && !string.IsNullOrWhiteSpace(edition.Title) ? edition : null;
         }
@@ -58,10 +50,27 @@ internal sealed class ExternalEditionSearch(
     public async Task<ExternalEditionSearchResponse> SearchAsync(
         string title, string? author, CancellationToken cancellationToken)
     {
-        var searches = await Task.WhenAll(GetSettings()
-            .Where(entry => entry.State == "active")
-            .Select(entry => QueryProviderAsync(entry, title.Trim(),
-                string.IsNullOrWhiteSpace(author) ? null : author.Trim(), cancellationToken)));
+        var providerSettings = GetSettings().ToArray();
+        var activeProviders = providerSettings.Where(entry => entry.Provider.SupportsSearch && entry.Policy.State == "active").ToArray();
+        if (activeProviders.Length == 0)
+        {
+            var registeredIds = providerSettings.Select(entry => entry.Provider.Id)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var missing = options.Value.Providers
+                .Where(entry => entry.Value.Enabled == true && !registeredIds.Contains(entry.Key))
+                .Select(entry => entry.Key).Order(StringComparer.OrdinalIgnoreCase).ToArray();
+            var registered = providerSettings.Select(entry => $"{entry.Provider.Id}={entry.Policy.State}").ToArray();
+            logger.LogWarning(
+                "External edition search skipped because no provider is active. Extractor source {ExtractorSource}. " +
+                "Registered providers {RegisteredProviders}. Enabled providers without a registered extractor {MissingProviders}.",
+                configuration["Extractors:Directory"] is null ? "bundled" : "custom directory",
+                registered.Length == 0 ? "none" : string.Join(", ", registered),
+                missing.Length == 0 ? "none" : string.Join(", ", missing));
+            return new ExternalEditionSearchResponse([], [], NoActiveProviders: true);
+        }
+
+        var searches = await Task.WhenAll(activeProviders.Select(entry => QueryProviderAsync(entry, title.Trim(),
+            string.IsNullOrWhiteSpace(author) ? null : author.Trim(), cancellationToken)));
 
         var editions = searches.SelectMany(search => search.Editions)
             .GroupBy(result => result.Isbn is { } isbn
@@ -98,11 +107,11 @@ internal sealed class ExternalEditionSearch(
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(entry.Options.TimeoutSeconds));
-            var editions = await provider.SearchAsync(title, author, entry.Options.ResultLimit, entry.Credential, timeout.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(entry.Policy.TimeoutSeconds));
+            var editions = await provider.SearchAsync(title, author, entry.Policy.ResultLimit, entry.Policy.Credential, timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
             return new ProviderResult(provider.Id, false, editions
-                .Take(entry.Options.ResultLimit)
+                .Take(entry.Policy.ResultLimit)
                 .Where(edition => !string.IsNullOrWhiteSpace(edition.ExternalId) && !string.IsNullOrWhiteSpace(edition.Title))
                 .Select(edition => new SourcedEdition(edition, EditionIsbn.Normalize(edition.Isbn),
                     new ExternalEditionSource(provider.Id, provider.Name, edition.ExternalId, edition.SourceUrl)))
@@ -111,8 +120,8 @@ internal sealed class ExternalEditionSearch(
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
             // Provider exceptions can include request URLs or credentials.
-            logger.LogWarning("External edition provider {ProviderId} failed ({FailureType}).",
-                provider.Id, exception.GetType().Name);
+            logger.LogWarning("External edition provider {ProviderId} failed ({FailureType}, {FailureReason}).",
+                provider.Id, exception.GetType().Name, ExtractorFailureReason.Classify(exception) ?? "unexpected_error");
             return new ProviderResult(provider.Id, true, []);
         }
         finally
@@ -154,7 +163,7 @@ internal sealed class ExternalEditionSearch(
     }
 
     private sealed record ProviderSettings(
-        IExternalEditionProvider Provider, ExternalEditionProviderOptions Options, string? Credential, string State);
+        IExternalEditionProvider Provider, EditionProviderPolicy Policy);
     private sealed record SourcedEdition(ExternalEdition Edition, string? Isbn, ExternalEditionSource Source);
     private sealed record ProviderResult(string ProviderId, bool Failed, SourcedEdition[] Editions);
 }

@@ -16,7 +16,7 @@ namespace Bibliotheca.Backend.Migrations
         // If you encounter a merge conflict in the line below, it means you need to
         // discard one of the migration branches and recreate its migrations on top of
         // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-        public override string LastMigrationId => "20261122180000_AuthorDuplicateReview";
+        public override string LastMigrationId => "20261130090000_QualifyAuthorProfileIdentity";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -54,6 +54,7 @@ namespace Bibliotheca.Backend.Migrations
 
                     b.Property<string>("PhotoUrl").HasColumnType("TEXT");
                     b.Property<string>("SourceAuthorKey").HasColumnType("TEXT");
+                    b.Property<string>("SourceAuthorProviderId").HasColumnType("TEXT");
                     b.Property<string>("Biography").HasColumnType("TEXT");
                     b.Property<string>("BiographySourceUrl").HasColumnType("TEXT");
 

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import ExternalEditionSearch from '@/components/ExternalEditionSearch.vue'
 import SearchBox from '@/components/SearchBox.vue'
 import TagPicker from '@/components/TagPicker.vue'
 import api from '@/lib/http.js'
@@ -93,6 +94,26 @@ describe('global search', () => {
     const signal = api.get.mock.calls[0][1].signal
     wrapper.unmount()
     expect(signal.aborted).toBe(true)
+  })
+})
+
+describe('external edition search', () => {
+  it('shows why the search is unavailable when no provider is active', async () => {
+    api.get.mockResolvedValueOnce({ data: { items: [], failedProviders: [], noActiveProviders: true } })
+    const wrapper = mount(ExternalEditionSearch)
+    await wrapper.get('#external-edition-title').setValue('Matilda')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toContain('Search is unavailable')
+    expect(wrapper.text()).not.toContain('No editions found.')
+
+    api.get.mockResolvedValueOnce({ data: { items: [], failedProviders: [], noActiveProviders: false } })
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.get('[role="status"]').text()).toContain('No editions found.')
   })
 })
 

@@ -6,6 +6,7 @@
 # Projet specific files
 src/Bibliotheca.Backend/wwwroot/data
 src/Bibliotheca.Backend/wwwroot/temp
+/src/Bibliotheca.Backend/data/playwright-diagnostics/
 
 # Local deployment data, credentials and runtime configuration
 /data/
@@ -35,6 +36,7 @@ src/Bibliotheca.Backend/wwwroot/temp
 *.sln.docstates
 *.env
 .env.*
+!/.env.example
 *.launchSettings.json
 
 # User-specific files (MonoDevelop/Xamarin Studio)

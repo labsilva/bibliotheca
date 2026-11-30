@@ -1,0 +1,37 @@
+{
+  "id": "wook",
+  "contractVersion": 1,
+  "entry": "extract.js",
+  "operations": [
+    "metadata",
+    "cover",
+    "authorBiography",
+    "editionSearch",
+    "editionResolve"
+  ],
+  "navigationOrigins": [
+    "https://www.wook.pt"
+  ],
+  "resourceOrigins": [
+    "https://www.wook.pt",
+    "https://img.wook.pt"
+  ],
+  "requireAuthorEvidence": true,
+  "name": "Wook",
+  "priority": 5,
+  "coverPriority": 0,
+  "authorEvidence": {
+    "linkSelector": "a[href*='/autor/'], table caption :is(.authors,.author) a[href^='#author-']",
+    "creditFragmentPrefix": "#author-",
+    "acceptEditionReference": true,
+    "profilePath": "^/autor/[^/]+/([0-9]+)(?:/[0-9]+)?/?$",
+    "editionPath": "^/(?:en/)?(?:livro|ebook|audiolivro)/[^/]+/[0-9]+/?$"
+  },
+  "authorRefresh": {
+    "order": 0,
+    "runWithExistingBiography": true,
+    "reportAmbiguity": true,
+    "replaceShortBiographyUnder": 250,
+    "replaceBiographySourceOrigin": "https://openlibrary.org"
+  }
+}

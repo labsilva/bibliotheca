@@ -5,6 +5,13 @@ public interface IExternalEditionProvider
     string Id { get; }
     string Name { get; }
     bool RequiresCredential => false;
+    string? CredentialSecretName => null;
+    bool HasCredentialBinding => true;
+    bool EnabledByManifest => false;
+    bool SupportsSearch => true;
+    int DefaultPriority => 100;
+    int DefaultTimeoutSeconds => 60;
+    int DefaultResultLimit => 100;
 
     // Honour cancellation throughout the request and enforce the limit upstream when possible.
     Task<IReadOnlyList<ExternalEdition>> SearchAsync(

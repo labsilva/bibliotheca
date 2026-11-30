@@ -1,3 +1,4 @@
+using Bibliotheca.Backend.Extractors;
 using Bibliotheca.Backend.Controllers;
 using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Fetchers;
@@ -222,7 +223,7 @@ public class AuthorRefreshTests
         var options = new DbContextOptionsBuilder<BibliothecaDbContext>().UseSqlite(database.Database.GetDbConnection())
             .AddInterceptors(new DiacriticsInterceptor()).Options;
         await using var services = new ServiceCollection().AddScoped(_ => new BibliothecaDbContext(options))
-            .AddSingleton<IAuthorProfileLookup>(new ProfileLookup()).AddSingleton<IWookAuthorLookup>(new WookProfile()).BuildServiceProvider();
+            .AddSingleton<IAuthorProfileLookup>(new ProfileLookup()).AddSingleton<IAuthorBiographyLookup>(new WookProfile()).BuildServiceProvider();
         Assert.True(await Worker(services).ProcessNextAsync(default));
         var stored = await database.Authors.AsNoTracking().SingleAsync();
         Assert.Equal("/authors/OL1A", stored.SourceAuthorKey);
@@ -231,10 +232,52 @@ public class AuthorRefreshTests
         Assert.True(stored.Biography!.Length >= 100);
     }
 
-    private sealed class WookProfile : IWookAuthorLookup
+    [Fact]
+    public async Task WorkerPersistsValidatedBiographyAndPhoto()
     {
-        public Task<WookAuthorResult?> FindAsync(string name, IReadOnlyList<WookAuthorEdition> editions, CancellationToken token) =>
-            Task.FromResult<WookAuthorResult?>(new("https://img.wook.pt/author.jpg", new string('A', 150), "https://www.wook.pt/autor/linked-author/123"));
+        await using var database = await TestDatabase.CreateDatabaseAsync();
+        var author = new Author { AuthorName = "Linked author" };
+        database.Books.Add(NewBook("Unavailable edition", "9780140328721", author));
+        await database.SaveChangesAsync();
+        await Controller(database).Start(default);
+        var options = new DbContextOptionsBuilder<BibliothecaDbContext>().UseSqlite(database.Database.GetDbConnection())
+            .AddInterceptors(new DiacriticsInterceptor()).Options;
+        await using var services = new ServiceCollection().AddScoped(_ => new BibliothecaDbContext(options))
+            .AddSingleton<IAuthorProfileLookup>(new ProfileLookup())
+            .AddSingleton<IAuthorBiographyLookup>(new BiographyFixture()).BuildServiceProvider();
+
+        Assert.True(await Worker(services).ProcessNextAsync(default));
+
+        var stored = await database.Authors.AsNoTracking().SingleAsync();
+        Assert.Equal("Biography from JavaScript", stored.Biography);
+        Assert.Equal("https://www.wook.pt/autor/linked-author/42", stored.BiographySourceUrl);
+        Assert.Equal("https://img.wook.pt/author.jpg", stored.PhotoUrl);
+    }
+
+    private sealed class BiographyFixture : IAuthorBiographyLookup
+    {
+        public string Id => "wook";
+        public AuthorRefreshSettings Refresh => new(RunWithExistingBiography: true, ReplaceShortBiographyUnder: 250,
+            ReplaceBiographySourceOrigin: "https://openlibrary.org");
+
+        public Task<AuthorBiographyResult?> FindAsync(string name, IReadOnlyList<AuthorBiographyEdition> editions,
+            CancellationToken token)
+        {
+            Assert.Equal("Linked author", name);
+            Assert.Equal("9780140328721", Assert.Single(editions).Isbn);
+            return Task.FromResult<AuthorBiographyResult?>(new("Biography from JavaScript",
+                "https://www.wook.pt/autor/linked-author/42", PhotoUrl: "https://img.wook.pt/author.jpg"));
+        }
+    }
+
+    private sealed class WookProfile : IAuthorBiographyLookup
+    {
+        public string Id => "wook";
+        public AuthorRefreshSettings Refresh => new(RunWithExistingBiography: true, ReplaceShortBiographyUnder: 250,
+            ReplaceBiographySourceOrigin: "https://openlibrary.org");
+
+        public Task<AuthorBiographyResult?> FindAsync(string name, IReadOnlyList<AuthorBiographyEdition> editions, CancellationToken token) =>
+            Task.FromResult<AuthorBiographyResult?>(new(new string('A', 150), "https://www.wook.pt/autor/linked-author/123", PhotoUrl: "https://img.wook.pt/author.jpg"));
     }
 
     [Fact]
@@ -286,6 +329,9 @@ public class AuthorRefreshTests
     private sealed class ProfileLookup(Func<Task>? beforeLookup = null) : IAuthorProfileLookup
     {
         public int KnownKeyCalls { get; private set; }
+        public IReadOnlyCollection<string> EditionProviderIds => ["openLibrary"];
+        public string? GetEditionUrl(string providerId, string externalId) =>
+            providerId == "openLibrary" ? $"https://openlibrary.org/books/{externalId}" : null;
 
         public async Task<AuthorProfile?> FindProfileByKeyAsync(string sourceAuthorKey, string authorName, CancellationToken cancellationToken)
         {

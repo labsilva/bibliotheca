@@ -16,8 +16,8 @@ public class WookMetadataTests
     public void EmptySearchIsReportedAsNotFound()
     {
         var html = "<main><p>NÃO ENCONTROU O QUE PROCURA?</p></main>";
-        var book = CreateFetcher(new FetcherOptions()).ParseResponse(
-            "https://www.wook.pt/pesquisa?keyword=9722514091", ref html);
+        var book = LegacyWookSnapshot.ParseSavedProduct(
+            "https://www.wook.pt/pesquisa?keyword=9722514091", html);
 
         Assert.False(book.Success);
     }
@@ -26,17 +26,16 @@ public class WookMetadataTests
     public void UnrecognizedSearchIsReportedAsProviderFailure()
     {
         var html = "<main><h1>Please verify your browser</h1></main>";
-        Assert.Throws<InvalidDataException>(() => CreateFetcher(new FetcherOptions()).ParseResponse(
-            "https://www.wook.pt/pesquisa?keyword=9722514091", ref html));
+        Assert.Throws<InvalidDataException>(() => LegacyWookSnapshot.ParseSavedProduct(
+            "https://www.wook.pt/pesquisa?keyword=9722514091", html));
     }
 
     [Fact]
     public void ParsesCatalogueMetadataFromCapturedProductHtml()
     {
-        var fetcher = CreateFetcher(new FetcherOptions());
         var html = ProductHtml("978-0140328721");
 
-        var book = fetcher.ParseResponse("https://example.invalid/product", ref html);
+        var book = LegacyWookSnapshot.ParseSavedProduct("https://example.invalid/product", html);
 
         Assert.True(book.Success);
         Assert.Equal("Matilda", book.Title);
@@ -61,22 +60,10 @@ public class WookMetadataTests
             e <a href="/autor/ursula-le-guin/3">Le Guin, Ursula</a>; Ilustração:
             """);
 
-        var book = CreateFetcher(new FetcherOptions()).ParseResponse("https://www.wook.pt/livro/edition/123", ref html);
+        var book = LegacyWookSnapshot.ParseSavedProduct("https://www.wook.pt/livro/edition/123", html);
 
         Assert.True(book.HasStructuredAuthors);
         Assert.Equal(new[] { "J. K. Rowling", "John Tiffany", "Le Guin, Ursula" }, book.Authors);
-    }
-
-    [Theory]
-    [InlineData(null, null)]
-    [InlineData("January 16, 1988", 1)]
-    [InlineData("December 31, 2020", 12)]
-    public void EnglishDatesPreserveThePublicationMonth(string? value, int? month)
-    {
-        var date = value!.ToDateFromEnglishDate();
-        Assert.Equal(month, date?.Month);
-        if (date.HasValue)
-            Assert.Equal(1, date.Value.Day);
     }
 
     [Fact]
@@ -96,7 +83,7 @@ public class WookMetadataTests
             var store = new StoreFetchedBookService(db, NullLogger<StoreFetchedBookService>.Instance, NoAuthorPhotoLookup.Instance);
 
             var response = Assert.IsType<OkObjectResult>(await controller.ProcessExisting(
-                [], store, CreateFetcher(options.Value), options, default));
+                store, options, default));
 
             var imported = Assert.IsType<Dictionary<string, bool>>(response.Value);
             Assert.True(imported[isbn]);
@@ -111,10 +98,7 @@ public class WookMetadataTests
         }
     }
 
-    private static WookBookFetcher CreateFetcher(FetcherOptions options) =>
-        new(FrameworkOptions.Create(options), FrameworkOptions.Create(new PlaywrightOptions()), NullLogger<WookBookFetcher>.Instance);
-
-    private static string ProductHtml(string isbn) => $"""
+    internal static string ProductHtml(string isbn) => $"""
         <!-- https://example.invalid/product -->
         <div class="flex">
           <table>

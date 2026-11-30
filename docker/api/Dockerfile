@@ -19,7 +19,9 @@ LABEL pt.labsoft.bibliotheca.image.documentation="https://github.com/labsilva/bi
 #LABEL pt.labsoft.bibliotheca.image.revision="commit_sha"
 WORKDIR /app/
 COPY --from=build /app/output .
-RUN mkdir -p /app/data /app/temp && chown -R app:app /app/data /app/temp
+RUN mkdir -p /app/data /app/temp \
+    && chown -R app:app /app/data /app/temp \
+    && chmod 0755 /app/.playwright/node/linux-*/node
 ENV ASPNETCORE_HTTP_PORTS=5500
 USER app
 ENTRYPOINT ["/app/Bibliotheca.Backend"]

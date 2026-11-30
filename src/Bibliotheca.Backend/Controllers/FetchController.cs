@@ -1,4 +1,4 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 using Bibliotheca.Backend.Jobs;
 using Bibliotheca.Backend.Fetchers;
 using Bibliotheca.Backend.Options;
@@ -57,13 +57,11 @@ public class FetchController : Controller
         public Guid? BatchId { get; init; }
     }
 
-[HttpPost]
+    [HttpPost]
     [Authorize(Policy = CataloguePolicies.Manage)]
     [Route("process")]
     public async Task<IActionResult> ProcessExisting(
-        [FromServices]IEnumerable<ICoverFetcher> coverFetchers,
         [FromServices]StoreFetchedBookService storeFetchedBookService,
-        [FromServices]WookBookFetcher wookBookFetcher,
         [FromServices]IOptions<FetcherOptions>fetcherOptions,
         CancellationToken cancellationToken)
     {
@@ -77,7 +75,7 @@ public class FetchController : Controller
             var lines = System.IO.File.ReadAllLines(file);
             var url = lines[0].Replace("<!--", string.Empty).Replace("-->", string.Empty).Trim();
             var content = System.IO.File.ReadAllText(file);
-            var book = wookBookFetcher.ParseResponse(url, ref content);
+            var book = LegacyWookSnapshot.ParseSavedProduct(url, content);
             var isbn = book.Isbn.Replace("-", string.Empty);
             try
             {

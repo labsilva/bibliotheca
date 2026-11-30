@@ -26,66 +26,21 @@ on a Wook domain. Wook can block automated browsers, change its pages or omit a
 cover; in these cases the remaining providers are tried. Other providers do not
 necessarily verify that the returned cover is for the exact edition.
 
-Providers are registered as `IExternalEditionProvider` implementations. Open
-Library is registered and starts disabled. To enable it and identify your
-installation to Open Library, set these variables:
-
-```dotenv
-ExternalEditionSearch__Providers__openLibrary__Enabled=true
-ExternalEditionSearch__Providers__openLibrary__ContactEmail=<your contact address>
-```
-
-Open Library requests share a limiter per backend instance. Requests with a
-contact address are paced below three per second. Requests without an address
-are paced at one per second. Search resolves the editions of up to three matching
-works and retains editions already loaded if a subsequent work lookup fails.
-See [Open Library's API usage guidelines](https://openlibrary.org/developers/api).
-
-Google Books is registered and starts disabled. To enable it, supply your Google
-Books API key through the server's deployment secrets:
-
-```dotenv
-ExternalEditionSearch__Providers__googleBooks__Enabled=true
-ExternalEditionSearch__Providers__googleBooks__CredentialKey=ExternalEditionSecrets:GoogleBooks
-ExternalEditionSecrets__GoogleBooks=<key supplied by deployment>
-```
-
-Google Books returns up to 40 volumes per search. Missing keys are reported in
-provider status. Quota errors appear in the search's failed providers list.
-Review Google's [API terms](https://developers.google.com/terms#e-prohibitions-on-content)
-and [Books branding rules](https://developers.google.com/books/branding) before enabling
-Google Books for the federated workflow.
-
-Hardcover uses a server-side personal access token with catalogue read access.
-It is disabled by default and paces outbound queries at one per second per
-backend instance. To enable it, configure:
-
-```dotenv
-ExternalEditionSearch__Providers__hardcover__Enabled=true
-ExternalEditionSearch__Providers__hardcover__CredentialKey=ExternalEditionSecrets:Hardcover
-ExternalEditionSecrets__Hardcover=<token supplied by deployment>
-```
-
-See [Hardcover's API guide](https://docs.hardcover.app/api/getting-started/) for
-token scopes, quota and usage guidance.
-
-Configure providers on the backend under `ExternalEditionSearch:Providers:<id>`.
-Providers default to disabled. Lower `Priority` values take precedence for display
-metadata and result order. The default priority is 100. `TimeoutSeconds` defaults
-to 5 (1–60), and `ResultLimit` defaults to 20 (1–100).
+The backend discovers installed JavaScript packages and enables the capabilities
+declared in their manifests. Open Library and Wook offer edition search with
+the bundled configuration. Google Books and Hardcover require deployment
+secrets. Use `Extractors:Providers:<id>:EditionSearch` to override a package's
+availability, priority, timeout or result limit.
 `ExternalEditionSearch:MaxConcurrentRequests` caps simultaneous provider calls
-across searches in a backend instance and defaults to 4 (1–32).
-Provider implementations must pass the supplied cancellation token through to
-upstream requests. The timeout starts when a provider call acquires a slot.
+across searches in a backend instance.
 
-For a registered provider with ID `example`, these environment variables enable it
-and point to a separate server-side credential supplied by the deployment:
-
-```dotenv
-ExternalEditionSearch__Providers__example__Enabled=true
-ExternalEditionSearch__Providers__example__CredentialKey=ExternalEditionSecrets:Example
-ExternalEditionSecrets__Example=<credential supplied by deployment>
-```
+See [JavaScript extractor configuration](javascript-extractors.md#use-the-package-registry)
+for manifests, credentials and compatibility settings. Review Open Library
+usage in the [API usage guidelines](https://openlibrary.org/developers/api).
+See [Google's API terms](https://developers.google.com/terms#e-prohibitions-on-content),
+[Books branding rules](https://developers.google.com/books/branding), and
+[Hardcover's API guide](https://docs.hardcover.app/api/getting-started/) for
+service-specific requirements.
 
 The provider status endpoint exposes neither the credential nor its configuration key.
 See [the HTTP examples](../src/Bibliotheca.Backend/ExternalEditionSearch.http).

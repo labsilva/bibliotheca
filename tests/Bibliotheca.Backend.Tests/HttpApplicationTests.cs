@@ -12,6 +12,7 @@ using System.Text;
 using System.Text.Json;
 using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Fetchers;
+using Bibliotheca.Backend.Extractors;
 using Bibliotheca.Backend.Jobs;
 using Bibliotheca.Backend.Services;
 using Microsoft.AspNetCore.Hosting;
@@ -71,6 +72,8 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             {
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
+                    ["ExternalEditionSearch:Providers:openLibrary:Enabled"] = "false",
+                    ["Extractors:Providers:wook:EditionSearch:Enabled"] = "false",
                     ["ExternalEditionSearch:Providers:primary:Enabled"] = "true",
                     ["ExternalEditionSearch:Providers:primary:Priority"] = "1",
                     ["ExternalEditionSearch:Providers:primary:ResultLimit"] = "3",
@@ -125,7 +128,9 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.DoesNotContain("TestProviderSecret", statusJson);
             var statuses = JsonSerializer.Deserialize<ExternalProviderStatus[]>(statusJson, JsonSerializerOptions.Web)!;
             Assert.Equal("active", Assert.Single(statuses, row => row.Id == "primary").State);
-            Assert.False(Assert.Single(statuses, row => row.State == "requiresConfiguration").Available);
+            var unconfiguredStatus = Assert.Single(statuses, row => row.Id == "unconfigured");
+            Assert.Equal("requiresConfiguration", unconfiguredStatus.State);
+            Assert.False(unconfiguredStatus.Available);
             Assert.All(statuses.Where(row => row.Id is "disabled" or "openLibrary"), status =>
             {
                 Assert.Equal("disabled", status.State);
@@ -240,6 +245,103 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal(edition.ExternalId, resolved.ExternalId);
             Assert.Null(resolved.Isbn);
             Assert.Null(await resolver.GetEditionAsync("OL1W", null, deadline.Token));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TitleSearchReportsWhetherAnExternalProviderIsAvailable(bool useDevelopmentDefault)
+    {
+        var directory = Directory.CreateTempSubdirectory("bibliotheca-title-search-tests-");
+        try
+        {
+            await using var baseFactory = CreateFactory(directory);
+            await using var factory = baseFactory.WithWebHostBuilder(builder =>
+            {
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                    new Dictionary<string, string?>
+                    {
+                        ["ExternalEditionSearch:Providers:openLibrary:ContactEmail"] = "test@example.invalid",
+                        ["Extractors:Providers:wook:EditionSearch:Enabled"] = "false",
+                    }));
+                if (!useDevelopmentDefault)
+                    builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                        new Dictionary<string, string?> { ["ExternalEditionSearch:Providers:openLibrary:Enabled"] = "false" }));
+                builder.ConfigureTestServices(services => services.AddHttpClient("openLibrary")
+                    .ConfigurePrimaryHttpMessageHandler(() => new OpenLibraryHandler()));
+            });
+            using var client = CreateClient(factory);
+            await RegisterAndLoginAsync(client);
+            using var apiClient = CreateApiClient(factory, client);
+            var tokens = await GetTokensAsync(client, apiClient);
+            apiClient.DefaultRequestHeaders.Authorization =
+                new AuthenticationHeaderValue("Bearer", tokens.GetProperty("access_token").GetString());
+
+            var result = await apiClient.GetFromJsonAsync<ExternalEditionSearchResponse>(
+                "/api/external-editions/search?title=Matilda%20%26%20friends&author=Roald%20Dahl");
+
+            Assert.NotNull(result);
+            Assert.Equal(!useDevelopmentDefault, result.NoActiveProviders);
+            Assert.Empty(result.FailedProviders);
+            if (useDevelopmentDefault)
+                Assert.Equal("OL1M", Assert.Single(result.Items).ExternalId);
+            else
+                Assert.Empty(result.Items);
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TitleSearchConfigurationDependsOnLoadedExtractorPackages(bool customDirectory)
+    {
+        var directory = Directory.CreateTempSubdirectory("bibliotheca-title-providers-tests-");
+        try
+        {
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection();
+            if (customDirectory)
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Extractors:Directory"] = directory.FullName
+                });
+            var config = configuration.Build();
+            var services = new ServiceCollection().AddLogging();
+            services.AddExtractors(config, directory.FullName);
+            await using var serviceProvider = services.BuildServiceProvider();
+            await using var db = new BibliothecaDbContext(new DbContextOptionsBuilder<BibliothecaDbContext>()
+                .UseSqlite("Data Source=:memory:").Options);
+            using var concurrency = new SemaphoreSlim(4);
+            var search = new ExternalEditionSearch(
+                serviceProvider.GetServices<IExternalEditionProvider>(),
+                Microsoft.Extensions.Options.Options.Create(new Bibliotheca.Backend.Options.ExternalEditionSearchOptions()),
+                config, db, concurrency, Microsoft.Extensions.Logging.Abstractions.NullLogger<ExternalEditionSearch>.Instance);
+            var providers = search.GetProviders();
+
+            if (customDirectory)
+            {
+                Assert.Empty(providers);
+                Assert.True((await search.SearchAsync("Matilda", null, default)).NoActiveProviders);
+            }
+            else
+            {
+                Assert.True(Assert.Single(providers, provider => provider.Id == "openLibrary").Available);
+                Assert.True(Assert.Single(providers, provider => provider.Id == "wook").Available);
+                Assert.Equal("requiresConfiguration", Assert.Single(providers, provider => provider.Id == "hardcover").State);
+                config["ExternalEditionSecrets:Hardcover"] = "fixture-token";
+                config["Extractors:Providers:wook:EditionSearch:Enabled"] = "false";
+                providers = search.GetProviders();
+                Assert.True(Assert.Single(providers, provider => provider.Id == "hardcover").Available);
+                Assert.Equal("disabled", Assert.Single(providers, provider => provider.Id == "wook").State);
+            }
         }
         finally
         {
@@ -383,6 +485,155 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal(HttpStatusCode.TooManyRequests, quota.StatusCode);
             await Assert.ThrowsAsync<HttpRequestException>(
                 () => provider.SearchAsync("GraphQL failure", null, 5, "fixture-token", timeout.Token));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task InstalledExtractorPackageRegistersItsCapabilityInTheContainer()
+    {
+        var directory = Directory.CreateTempSubdirectory("bibliotheca-extractor-catalog-");
+        try
+        {
+            var root = directory.CreateSubdirectory("extractors");
+            var fixture = root.CreateSubdirectory("fixture");
+            await File.WriteAllTextAsync(Path.Combine(fixture.FullName, "manifest.json"), """
+                {"id":"fixture","contractVersion":1,"entry":"extract.js","operations":["metadata"],
+                 "navigationOrigins":["https://fixture.example"],"resourceOrigins":[]}
+                """);
+            await File.WriteAllTextAsync(Path.Combine(fixture.FullName, "extract.js"), "async function extract() { return null; }");
+            var unused = root.CreateSubdirectory("unused");
+            await File.WriteAllTextAsync(Path.Combine(unused.FullName, "manifest.json"), "invalid and disabled");
+            var wook = root.CreateSubdirectory("wook");
+            await File.WriteAllTextAsync(Path.Combine(wook.FullName, "manifest.json"), """
+                {"id":"wook","contractVersion":1,"entry":"extract.js","operations":["cover"],
+                 "navigationOrigins":["https://www.wook.pt"],"resourceOrigins":[],"coverPriority":0}
+                """);
+            await File.WriteAllTextAsync(Path.Combine(wook.FullName, "extract.js"), "async function extract() { return null; }");
+
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Extractors:Directory"] = root.FullName,
+                ["Extractors:Providers:fixture:Priority"] = "4",
+                ["Extractors:Providers:unused:Enabled"] = "false"
+            }).Build();
+            await using var services = new ServiceCollection()
+                .AddLogging().AddOptions()
+                .AddExtractors(configuration, directory.FullName)
+                .BuildServiceProvider();
+            var extractor = services.GetRequiredKeyedService<IExtractor>("fixture");
+            Assert.Null(services.GetKeyedService<IExtractor>("unused"));
+            Assert.Equal("fixture", extractor.Definition.Manifest.Id);
+
+            var metadata = services.GetServices<IBookFetcher>().ToArray();
+            var covers = services.GetServices<ICoverFetcher>().ToArray();
+            Assert.Equal(4, Assert.IsType<JavaScriptExtractorFetcher>(Assert.Single(metadata)).Priority);
+            Assert.Equal(0, Assert.IsType<JavaScriptExtractorFetcher>(Assert.Single(covers)).Priority);
+
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task BundledPackagesAreRegisteredWithoutDeploymentOverrides()
+    {
+        var configuration = new ConfigurationBuilder().Build();
+        await using var services = new ServiceCollection().AddLogging().AddOptions()
+            .AddSingleton<IConfiguration>(configuration).AddExtractors(configuration, AppContext.BaseDirectory).BuildServiceProvider();
+
+        Assert.Equal(["amazon", "bertrand", "goodreads", "googlebooks", "hardcover", "isbndb", "openlibrary", "wook"],
+            services.GetServices<ExtractorDefinition>().Select(item => item.Manifest.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["bertrand", "goodreads", "wook"],
+            services.GetServices<IBookFetcher>().Cast<JavaScriptExtractorFetcher>().Select(item => item.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["amazon", "bertrand", "goodreads", "isbndb", "wook"],
+            services.GetServices<ICoverFetcher>().Cast<JavaScriptExtractorFetcher>().Select(item => item.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["bertrand", "goodreads", "wook"],
+            services.GetServices<IAuthorBiographyLookup>().Select(item => item.Id).Order(StringComparer.Ordinal));
+        Assert.Equal(["googleBooks", "hardcover", "openLibrary", "wook"],
+            services.GetServices<IExternalEditionProvider>().Select(item => item.Id).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task InstalledGoogleBooksPackageRunsScriptThroughTheExternalEditionInterface()
+    {
+        var directory = Directory.CreateTempSubdirectory("bibliotheca-api-extractor-");
+        try
+        {
+            var package = directory.CreateSubdirectory("googlebooks");
+            await File.WriteAllTextAsync(Path.Combine(package.FullName, "manifest.json"), """
+                {"id":"googlebooks","contractVersion":1,"entry":"extract.js","operations":["editionSearch","editionResolve"],
+                 "navigationOrigins":[],"resourceOrigins":["https://www.googleapis.com"],
+                 "api":{"providerId":"googleBooks","name":"Google Books","requiresCredential":true,
+                  "credential":{"secretName":"FixtureCatalogueKey","origin":"https://www.googleapis.com",
+                                "mode":"query","parameter":"key","pathPrefix":"/books/v1/volumes"}}}
+                """);
+            await File.WriteAllTextAsync(Path.Combine(package.FullName, "extract.js"), """
+                async function extract(host, operation, input) {
+                    if (operation === "editionSearch") return [];
+                    const reply = await host.http("https://www.googleapis.com/books/v1/volumes/" + input.externalId);
+                    return [{ externalId: reply.body.id, title: reply.body.volumeInfo.title }];
+                }
+                """);
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Extractors:Directory"] = directory.FullName,
+                ["ExternalEditionSecrets:GoogleBooks"] = "wrong-implicit-key",
+                ["ExternalEditionSecrets:FixtureCatalogueKey"] = "fixture-key"
+            }).Build();
+            var collection = new ServiceCollection().AddLogging().AddExtractors(configuration, directory.FullName);
+            collection.AddHttpClient("googleBooks")
+                .ConfigurePrimaryHttpMessageHandler(() => new GoogleBooksHandler());
+            await using var provider = collection.BuildServiceProvider();
+
+            var extractor = Assert.Single(provider.GetServices<IExternalEditionProvider>());
+            Assert.Equal("googleBooks", extractor.Id);
+            Assert.True(extractor.RequiresCredential);
+            var policy = Bibliotheca.Backend.Options.EditionProviderPolicy.Resolve(extractor, null, configuration);
+            Assert.Equal("active", policy.State);
+            Assert.Empty(await extractor.SearchAsync("Matilda", "Roald Dahl", 5, policy.Credential, default));
+            var resolved = await Assert.IsAssignableFrom<IExternalEditionResolver>(extractor)
+                .GetEditionAsync("volume_1", policy.Credential, default);
+            Assert.Equal("volume_1", resolved?.ExternalId);
+            configuration["ExternalEditionSecrets:FixtureCatalogueKey"] = null;
+            policy = Bibliotheca.Backend.Options.EditionProviderPolicy.Resolve(extractor, null, configuration);
+            Assert.Equal("requiresConfiguration", policy.State);
+            Assert.Null(policy.Credential);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task HardcoverScriptUsesTheSearchAndResolveEndpointsThroughTheExistingProvider()
+    {
+        var directory = Directory.CreateTempSubdirectory("bibliotheca-hardcover-pilot-");
+        try
+        {
+            await using var baseFactory = CreateFactory(directory);
+            await using var factory = baseFactory.WithWebHostBuilder(builder =>
+            {
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                    new Dictionary<string, string?>
+                    {
+                        ["Extractors:Directory"] = Path.Combine(AppContext.BaseDirectory, "provider-fixtures"),
+                        ["Extractors:Providers:hardcover:Enabled"] = "true",
+                        ["Extractors:Providers:hardcover:ResourceOrigins:0"] = "https://api.hardcover.app"
+                    }));
+                builder.ConfigureTestServices(services => services.AddHttpClient("hardcover")
+                    .ConfigurePrimaryHttpMessageHandler(() => new HardcoverHandler()));
+            });
+            var provider = Assert.Single(factory.Services.GetServices<IExternalEditionProvider>(), item => item.Id == "hardcover");
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            var edition = Assert.Single(await provider.SearchAsync("Matilda", "Roald Dahl", 5, "fixture-token", timeout.Token));
+            Assert.Equal("10", edition.ExternalId);
+            Assert.Equal("Matilda", edition.Title);
+            var resolved = await Assert.IsAssignableFrom<IExternalEditionResolver>(provider)
+                .GetEditionAsync("10", "fixture-token", timeout.Token);
+            Assert.NotNull(resolved);
+            Assert.Equal(edition with { Details = null }, resolved with { Details = null });
+            Assert.Equal(new[] { "Roald Dahl", "Example Coauthor" }, resolved.Details!.Authors);
         }
         finally
         {

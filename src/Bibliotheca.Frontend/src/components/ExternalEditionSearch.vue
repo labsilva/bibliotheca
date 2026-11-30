@@ -9,9 +9,12 @@
     </form>
 
     <p v-if="searchError" role="alert">{{ searchError }}</p>
+    <p v-if="response?.noActiveProviders" class="search-warning" role="alert">
+      Search is unavailable. Ask an administrator to enable an external edition provider.
+    </p>
     <div role="status">
       <p v-if="loading">Searching for editions…</p>
-      <template v-else-if="response">
+      <template v-else-if="response && !response.noActiveProviders">
         <p v-if="response.failedProviders.length">
           {{ response.items.length ? 'Some providers did not respond. Showing available results.' : 'Some providers did not respond.' }}
         </p>
@@ -177,6 +180,12 @@ onBeforeUnmount(() => lifecycle.abort())
 <style scoped>
 .edition-search {
   padding: 16px 24px 24px;
+}
+
+.search-warning {
+  border-inline-start: 4px solid var(--warning);
+  padding: 8px 12px;
+  background: var(--bg);
 }
 
 .search-form, .import-form {

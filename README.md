@@ -71,5 +71,9 @@ to sign in again. See [account roles](docs/deployment.md#account-roles).
 - [Deployment, troubleshooting, upgrades, and source builds](docs/deployment.md)
 - [Certificates](docs/certificates.md)
 - [Browser and PWA sessions](docs/browser-sessions.md)
+- [JavaScript extractors and provider diagnostics](docs/javascript-extractors.md)
 - [Search providers, automated tests, and project operations](docs/project-reference.md)
 - [Personal Use License](LICENSE.md)
+
+See [`.env.example`](.env.example) and [`appsettings.example.json`](appsettings.example.json)
+for configuration examples.

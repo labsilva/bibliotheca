@@ -1,5 +1,6 @@
 using Bibliotheca.Backend.Services;
 using Bibliotheca.Backend.Fetchers;
+using Bibliotheca.Backend.Extractors;
 using NLog;
 using NLog.Layouts;
 using NLog.Config;
@@ -96,5 +97,15 @@ public sealed class LoggingPrivacyTests
         Assert.Contains("Wook product metadata could not be recognized.", renderer.Render(entry));
         entry.Exception = new InvalidDataException("unknown secret-value");
         Assert.DoesNotContain("secret-value", renderer.Render(entry));
+    }
+
+    [Theory]
+    [InlineData(ExtractorFailureReason.InvalidEditionIsbn, "invalid_edition_isbn")]
+    [InlineData(ExtractorFailureReason.RedirectBlocked, "origin_blocked")]
+    [InlineData(ExtractorFailureReason.RedirectLimit, "redirect_limit")]
+    [InlineData("Unexpected provider payload with private information", "invalid_package_or_result")]
+    public void ExtractorFailureReasonsUseFixedCodes(string message, string reason)
+    {
+        Assert.Equal(reason, ExtractorFailureReason.Classify(new InvalidDataException(message)));
     }
 }

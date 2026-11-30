@@ -1,0 +1,25 @@
+{
+  "id": "hardcover",
+  "contractVersion": 1,
+  "entry": "extract.js",
+  "operations": [
+    "editionSearch",
+    "editionResolve"
+  ],
+  "navigationOrigins": [],
+  "resourceOrigins": [
+    "https://api.hardcover.app"
+  ],
+  "api": {
+    "providerId": "hardcover",
+    "name": "Hardcover",
+    "minimumIntervalMs": 1000,
+    "requiresCredential": true,
+    "credential": {
+      "origin": "https://api.hardcover.app",
+      "mode": "bearer",
+      "pathPrefix": "/v1/graphql",
+      "secretName": "Hardcover"
+    }
+  }
+}

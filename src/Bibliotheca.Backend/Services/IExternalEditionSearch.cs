@@ -7,9 +7,10 @@ public interface IExternalEditionSearch
     Task<ExternalEdition?> ResolveAsync(string providerId, string externalId, CancellationToken cancellationToken);
 }
 
-/// <summary>External editions and the providers that failed during this search.</summary>
+/// <summary>External editions, provider failures and whether any provider was available.</summary>
 public sealed record ExternalEditionSearchResponse(
-    IReadOnlyList<ExternalEditionResult> Items, IReadOnlyList<string> FailedProviders);
+    IReadOnlyList<ExternalEditionResult> Items, IReadOnlyList<string> FailedProviders,
+    bool NoActiveProviders = false);
 
 /// <summary>An edition with its provider references and matching local catalogue entry, if any.</summary>
 public sealed record ExternalEditionResult(

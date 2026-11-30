@@ -1,0 +1,25 @@
+{
+  "id": "googlebooks",
+  "contractVersion": 1,
+  "entry": "extract.js",
+  "operations": [
+    "editionSearch",
+    "editionResolve"
+  ],
+  "navigationOrigins": [],
+  "resourceOrigins": [
+    "https://www.googleapis.com"
+  ],
+  "api": {
+    "providerId": "googleBooks",
+    "name": "Google Books",
+    "requiresCredential": true,
+    "credential": {
+      "origin": "https://www.googleapis.com",
+      "mode": "query",
+      "parameter": "key",
+      "pathPrefix": "/books/v1/volumes",
+      "secretName": "GoogleBooks"
+    }
+  }
+}

@@ -6,22 +6,17 @@ namespace Bibliotheca.Backend.Fetchers;
 
 public class PlaywrightFetcher(IOptions<PlaywrightOptions> options)
 {
-    private static readonly HttpClient DiscoveryClient = new() { Timeout = TimeSpan.FromSeconds(10) };
-    protected Task<(string Url, string Html)> ReadPageAsync(string url, CancellationToken cancellationToken) =>
-        WithBrowserAsync(async browser =>
-        {
-            await using var context = await NewContextAsync(browser);
-            var page = await context.NewPageAsync();
-            var response = await page.GotoAsync(url);
-            if (response is not null && response.Status >= 400)
-                throw new PageNavigationException(response.Status, response.Url);
-            return (page.Url, await page.ContentAsync());
-        }, cancellationToken);
-
+    private static readonly HttpClient DiscoveryClient = new(new SocketsHttpHandler
+    {
+        UseProxy = false,
+        AllowAutoRedirect = false
+    }) { Timeout = TimeSpan.FromSeconds(10) };
     protected static Task<IBrowserContext> NewContextAsync(IBrowser browser) =>
         browser.NewContextAsync();
 
-    protected Task<T> WithBrowserAsync<T>(Func<IBrowser, Task<T>> operation, CancellationToken cancellationToken)
+    protected PlaywrightOptions BrowserOptions => options.Value;
+
+    protected Task<T> WithBrowserAsync<T>(Func<IBrowser, string?, Task<T>> operation, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         return RunAsync().WaitAsync(cancellationToken);
@@ -35,15 +30,18 @@ public class PlaywrightFetcher(IOptions<PlaywrightOptions> options)
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await using var browser = options.Value.IsPlaywrightRemoteEnabled
-                    ? await playwright.Chromium.ConnectAsync(await PlaywrightRemoteEndpoint.ResolveAsync(
-                        options.Value.Remote, DiscoveryClient, cancellationToken))
+                var remote = BrowserOptions.IsPlaywrightRemoteEnabled
+                    ? await PlaywrightRemoteEndpoint.DiscoverAsync(BrowserOptions.Remote, DiscoveryClient, cancellationToken)
+                    : null;
+                await using var browser = remote is not null
+                    ? await playwright.Chromium.ConnectAsync(remote.WebSocket)
                     : await playwright.Chromium.LaunchAsync(new()
                     {
                         Headless = options.Value.Headless,
-                        Channel = string.IsNullOrWhiteSpace(options.Value.Channel) ? null : options.Value.Channel
+                        Channel = string.IsNullOrWhiteSpace(options.Value.Channel) ? null : options.Value.Channel,
+                        Args = ["--disable-quic", "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"]
                     });
-                return await operation(browser);
+                return await operation(browser, remote?.ExtractorProxy);
             }
             catch (Exception) when (cancellationToken.IsCancellationRequested)
             {

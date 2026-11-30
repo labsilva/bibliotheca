@@ -118,6 +118,56 @@ ID before and after the restart and verify an ISBN lookup and cover import.
 Restore the previous script and restart to roll back. To return to the
 previous configuration, set `Extractors__Providers__bertrand__Enabled=false` and restart the API.
 
+## AbeBooks
+
+The bundled `abebooks` package looks up metadata and covers by ISBN-13.
+It requires no credentials. It verifies the ISBN against the edition's
+structured data before returning metadata or downloading its cover.
+
+To install or update it in a custom package directory, copy the complete
+`extractors/abebooks` directory and restart the API. To roll back, restore
+the previous package or set `Extractors__Providers__abebooks__Enabled=false`
+and restart the API.
+
+### Install a package without cloning the repository
+
+From the directory containing `docker-compose.app.yml`, download and run the
+installer with Python 3. It writes the named package to
+`./extractors/<name>/`. Pass `--ref` with a branch, tag or commit to select
+a version, including when restoring an earlier release.
+
+```sh
+curl -fsSLo install-extractor.py https://raw.githubusercontent.com/labsilva/bibliotheca/master/scripts/install-extractor.py
+python3 install-extractor.py abebooks
+```
+
+In `docker-compose.app.yml`, add this line to the existing
+`services.bibliotheca.volumes` list.
+
+```yaml
+      - ./extractors/abebooks:/app/bundled-extractors/abebooks:ro
+```
+
+Repeat the bind mount for each additional installed package. The other
+packages bundled in the image remain available. This mount uses the default
+package directory. If you have set `Extractors__Directory`, mount the package
+as an immediate child of that directory.
+
+Recreate the API and web containers after adding the mount or reinstalling
+the package so Docker binds the current package directory.
+
+```sh
+docker compose -f docker-compose.app.yml up -d --no-build --no-deps --force-recreate bibliotheca web
+```
+
+Run these checks from the application content directory to verify the
+provider with the deployment's browser settings.
+
+```sh
+dotnet Bibliotheca.Backend.dll extractors check abebooks metadata --isbn 9789896600495
+dotnet Bibliotheca.Backend.dll extractors check abebooks cover --isbn 9789896600495
+```
+
 ## Version 1 contract
 
 Each enabled provider directory contains `manifest.json` and `extract.js`.

@@ -178,6 +178,16 @@ script, then verify persistence by running the normal application flow.
 
 ## Diagnose an extraction
 
+In Development, set `Playwright__CaptureScreenshotsOnFailure=true` to save a
+PNG of the current browser viewport when an extraction throws. The default
+directory is `data/playwright-diagnostics` under the backend content root.
+Set `Playwright__DiagnosticsDirectory` to change it. The backend saves the
+image on its own filesystem, including when Chromium runs remotely. The API
+logs the path or a capture failure and reports the original extraction error.
+A failed browser connection has no page to capture. API-only extractors and
+normal no-match results do not create screenshots. Keep diagnostic images
+private because the viewport can contain query text or upstream page content.
+
 The metadata and cover services log attempts and the provider that supplied
 each result. Set the `Bibliotheca.Backend.Extractors.ExtractorRuntime`
 logger to Debug to see evaluation timing and policy decisions, or Trace to

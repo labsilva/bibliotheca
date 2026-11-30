@@ -46,3 +46,5 @@ src/Bibliotheca.Backend/wwwroot/temp
 **/*.p12
 **/*.p7b
 **/appsettings.*.local.json
+
+src/Bibliotheca.Backend/data/playwright-diagnostics

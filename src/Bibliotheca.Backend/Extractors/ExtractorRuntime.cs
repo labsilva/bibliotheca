@@ -8,7 +8,7 @@ using Microsoft.Playwright;
 namespace Bibliotheca.Backend.Extractors;
 
 internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHttpClientFactory clients, ILogger<ExtractorRuntime>? logger = null,
-    ExtractorExecutionPolicy? executionPolicy = null)
+    ExtractorExecutionPolicy? executionPolicy = null, IHostEnvironment? environment = null)
     : PlaywrightFetcher(options)
 {
     public const string ClientName = "JavaScriptExtractors";
@@ -43,8 +43,11 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
         {
             using var slot = await policy.EnterExecutionAsync(deadline.Token);
             using var client = clients.CreateClient(ClientName);
+            var diagnosticsRoot = environment?.IsDevelopment() == true && options.Value.CaptureScreenshotsOnFailure
+                ? environment.ContentRootPath : null;
             return await WithBrowserAsync(browser =>
-                RunInBrowserAsync(browser, client, definition, operation, input, parse, deadline.Token, logger, policy),
+                RunInBrowserAsync(browser, client, definition, operation, input, parse, deadline.Token, logger, policy,
+                    diagnosticsRoot, options.Value.DiagnosticsDirectory),
                 hardStop.Token, waitForCleanup: true);
         }
         catch (Exception)
@@ -62,11 +65,13 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
     internal static Task<ExtractorResult?> RunInBrowserAsync(IBrowser browser, HttpClient client,
         ExtractorDefinition definition, string operation, string isbn, CancellationToken token, ILogger? logger = null) =>
         RunInBrowserAsync(browser, client, definition, operation, isbn,
-            (json, session) => ExtractorResult.Parse(json, isbn, session.Source, session.Cover), token, logger, ExtractorExecutionPolicy.Default);
+            (json, session) => ExtractorResult.Parse(json, isbn, session.Source, session.Cover), token, logger,
+            ExtractorExecutionPolicy.Default, null, null);
 
     private static async Task<T?> RunInBrowserAsync<T>(IBrowser browser, HttpClient client,
         ExtractorDefinition definition, string operation, string input, Func<string, ExtractorSession, T?> parse,
-        CancellationToken token, ILogger? logger, ExtractorExecutionPolicy policy) where T : class
+        CancellationToken token, ILogger? logger, ExtractorExecutionPolicy policy, string? diagnosticsRoot,
+        string? diagnosticsDirectory) where T : class
     {
         token.ThrowIfCancellationRequested();
         var context = await browser.NewContextAsync(new()
@@ -78,11 +83,12 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
         });
         using var sessionStop = CancellationTokenSource.CreateLinkedTokenSource(token);
         ExtractorSession? session = null;
+        IPage? page = null;
         try
         {
             token.ThrowIfCancellationRequested();
             await context.RouteWebSocketAsync("**/*", socket => _ = socket.CloseAsync());
-            var page = await context.NewPageAsync();
+            page = await context.NewPageAsync();
             session = new ExtractorSession(context, page, client, definition.Manifest, operation, sessionStop.Token, logger, policy);
             await session.ConfigureBrowserAsync();
             string json;
@@ -112,6 +118,11 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
                 throw;
             }
         }
+        catch (Exception) when (diagnosticsRoot is not null && page is { IsClosed: false })
+        {
+            await CaptureFailureAsync(page, definition.Manifest.Id, operation, diagnosticsRoot, diagnosticsDirectory, logger);
+            throw;
+        }
         finally
         {
             await sessionStop.CancelAsync();
@@ -121,6 +132,31 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
             {
                 if (session is not null) await session.DrainAsync();
             }
+        }
+    }
+
+    private static async Task CaptureFailureAsync(IPage page, string extractorId, string operation,
+        string root, string? configuredDirectory, ILogger? logger)
+    {
+        try
+        {
+            using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            var directory = Path.GetFullPath(
+                string.IsNullOrWhiteSpace(configuredDirectory) ? "data/playwright-diagnostics" : configuredDirectory, root);
+            var filename = $"{extractorId}-{operation}-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.png";
+            var path = Path.Combine(directory, filename);
+            // Capture only the viewport and keep the work within the driver's cleanup window.
+            var image = await page.ScreenshotAsync(new() { Timeout = 750, Animations = ScreenshotAnimations.Disabled })
+                .WaitAsync(budget.Token);
+            Directory.CreateDirectory(directory);
+            await File.WriteAllBytesAsync(path, image, budget.Token);
+            logger?.LogInformation("Extractor {ExtractorId} {Operation} failure screenshot saved to {ScreenshotPath}.",
+                extractorId, operation, path);
+        }
+        catch (Exception exception)
+        {
+            logger?.LogWarning("Extractor {ExtractorId} {Operation} could not save a failure screenshot ({FailureType}).",
+                extractorId, operation, exception.GetType().Name);
         }
     }
 }

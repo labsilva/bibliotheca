@@ -95,6 +95,70 @@ public class JavaScriptExtractorTests
     }
 
     [ExtractorBrowserFact]
+    public async Task FailureScreenshotRequiresDevelopmentAndOptIn()
+    {
+        var root = Directory.CreateTempSubdirectory("bibliotheca-screenshots-");
+        try
+        {
+            const string output = "failure-images";
+            var directory = Path.Combine(root.FullName, output);
+            var status = HttpStatusCode.Forbidden;
+            var clients = new FixtureClientFactory(_ => new HttpResponseMessage(status)
+            {
+                Content = new StringContent("<h1>Upstream fixture</h1>", System.Text.Encoding.UTF8, "text/html")
+            });
+            var definition = new ExtractorDefinition(new("fixture", 1, "extract.js", ["metadata"], [Origin], []),
+                $$"""
+                async function extract(host) {
+                    await host.goto("{{Product}}");
+                    return null;
+                }
+                """, 6);
+            var settings = new PlaywrightOptions { DiagnosticsDirectory = output };
+            var environment = new Microsoft.Extensions.Hosting.Internal.HostingEnvironment
+            {
+                ContentRootPath = root.FullName,
+                EnvironmentName = "Development"
+            };
+            var runtime = new ExtractorRuntime(Microsoft.Extensions.Options.Options.Create(settings),
+                clients, environment: environment);
+
+            await ExpectForbiddenAsync();
+            Assert.False(Directory.Exists(directory));
+            settings.CaptureScreenshotsOnFailure = true;
+            environment.EnvironmentName = "Production";
+            await ExpectForbiddenAsync();
+            Assert.False(Directory.Exists(directory));
+
+            environment.EnvironmentName = "Development";
+            status = HttpStatusCode.NotFound;
+            Assert.Null(await runtime.RunAsync(definition, "metadata", Isbn, default));
+            Assert.False(Directory.Exists(directory));
+
+            status = HttpStatusCode.Forbidden;
+            await ExpectForbiddenAsync();
+            var image = Assert.Single(Directory.GetFiles(directory, "fixture-metadata-*.png"));
+            var bytes = await File.ReadAllBytesAsync(image);
+            Assert.Equal(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, bytes[..8]);
+
+            // A failed disk write cannot replace the upstream error.
+            settings.DiagnosticsDirectory = image;
+            await ExpectForbiddenAsync();
+
+            async Task ExpectForbiddenAsync()
+            {
+                var failure = await Assert.ThrowsAsync<HttpRequestException>(
+                    () => runtime.RunAsync(definition, "metadata", Isbn, default));
+                Assert.Equal(HttpStatusCode.Forbidden, failure.StatusCode);
+            }
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [ExtractorBrowserFact]
     public async Task BertrandReadsConfirmedEditionMetadataAndCover()
     {
         const string search = Origin + "/pesquisa/" + Isbn;

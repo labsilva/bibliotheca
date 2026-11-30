@@ -6,184 +6,57 @@ author profiles. Each package declares its capabilities and HTTPS origins.
 
 ## Package discovery
 
-Install each provider in an immediate subdirectory of the configured
-extractor directory. The directory name matches the manifest ID. The
-manifest and entry script live at the package root. A package may also
-include a README for provider-specific setup and validation.
+Install each extractor as an immediate subdirectory with a `manifest.json`
+and its `extract.js` entry. The directory name must match the manifest ID.
+The API build and both Docker images already include the repository packages.
+Set `Extractors__Directory` only to use a different package directory.
 
-The API build and both Docker images include the repository packages. The API
-enables the bundled packages with curated origin approvals. No volume mount is
-needed. Set `Extractors__Providers__<id>__Enabled=false` to disable a bundled
-package. External edition search still uses its existing provider settings and
-credentials.
-
-Set `Extractors__Directory` to use a custom directory. In that mode, configure
-the packages and approved origins explicitly using the examples below.
-
-The backend inventories installed manifests at startup and loads only
-enabled packages. A missing or invalid enabled package fails startup
-with a configuration error. Capabilities and deployment priorities
-determine which adapters are registered for the package. Packages
-with an authenticated API require a deployment-approved credential binding.
+The installation directory controls which packages load. At startup the API
+logs the source, extractor ID, transport and capability readiness. An invalid
+installed package fails startup unless explicitly disabled. Review packages
+before installing them and keep the installation directory read-only to the
+application.
 
 ## Use the package registry
 
-The registry assembles the ISBN, edition-search and author providers.
-Install or modify a package in the extractor directory, approve its origins
-in deployment settings and restart the API. ISBN metadata and cover lookups
-use only enabled JavaScript packages. Enable at least one package for each
-operation you want available. When one package fails, Bibliotheca can try
-the next enabled package for that capability.
+The package's manifest declares operations, approved HTTPS origins, priority,
+edition lookup limits and any API credential binding. Restart the API after
+installing or updating a package. Metadata, covers, edition lookup and author
+enrichment each use the packages that declare that capability.
 
-Edition search, edition resolution and author lookups also use the enabled
-packages. API-backed packages use the shared HTTP transport.
+Backend policy is optional. Set `Extractors__Providers__<id>__Enabled=false`
+to disable an entire package. Set an `EnabledOperations` array to retain
+specific capabilities. Exact-origin lists can restrict which manifest origins
+are permitted. If a required origin is excluded, startup rejects the
+configuration. If an optional cover origin is excluded, its capability can be
+filtered out. The shared HTTPS transport and operation limits apply to every
+package.
 
-For authoring and validation, use the [extractor authoring skill](../.agents/skills/bibliotheca-create-extractor/SKILL.md).
+To disable only the edition lookup adapter, set
+`Extractors__Providers__<id>__EditionSearch__Enabled=false`. The same section
+can lower `TimeoutSeconds` and `ResultLimit`, override `Priority` and
+reference a separate server-side secret with `CredentialKey`. The older
+`ExternalEditionSearch:Providers:<id>` keys are accepted as fallback
+overrides.
 
-Capabilities are declared in `manifest.json`. Browser packages can implement
-`metadata`, `cover`, `editionSearch`, `editionResolve` and `authorBiography`.
-Edition operations receive a search or resolution request and return an
-array of edition records. Edition IDs stay stable even when a product
-slug changes. Author packages use `host.authorEvidence(profileUrl, name)`
-on the edition page before opening the profile. The host records the
-observed credit and the backend associates it with the final result.
+## Configure authenticated API packages
 
-## Install the Bertrand extractor
+An authenticated package declares `api.requiresCredential` and its scoped
+`api.credential` binding. Supply the secret under
+`ExternalEditionSecrets:<providerId>`. Google Books uses
+`ExternalEditionSecrets__GoogleBooks` and Hardcover uses
+`ExternalEditionSecrets__Hardcover`. Keep secret values in server-side
+configuration. The host applies the key or bearer token within the manifest's
+HTTPS origin and path scope.
 
-Mount the repository's `extractors` directory read-only at `/app/extractors`.
-Add the following settings to the API service in a Compose override. For the
-single-container topology, use the `app` service name.
+The optional Open Library contact email is
+`Extractors__Providers__openlibrary__EditionSearch__ContactEmail`.
+The manifest declares the provider's request pacing with and without a contact.
+`host.http(url, options)` accepts GET and JSON POST. It returns `{status, body}`.
+`host.isbn(value)` normalizes an ISBN and `host.fail(status)` reports an
+upstream failure.
 
-```yaml
-services:
-  api:
-    volumes:
-      - ./extractors:/app/extractors:ro
-    environment:
-      Extractors__Directory: /app/extractors
-      Extractors__Providers__bertrand__Enabled: "true"
-      Extractors__Providers__bertrand__Priority: "6"
-      Extractors__Providers__bertrand__NavigationOrigins__0: https://www.bertrand.pt
-      Extractors__Providers__bertrand__ResourceOrigins__0: https://www.bertrand.pt
-      Extractors__Providers__bertrand__ResourceOrigins__1: https://img.bertrand.pt
-```
-
-Apply the override using the same Compose files and project name as the
-deployment. The API must be able to read the manifest and script and resolve
-and reach the approved hosts over HTTPS. The API's existing Playwright
-settings determine where the browser runs. Approval is by exact HTTPS origin
-and by request type. Add each required origin to both the appropriate manifest
-list and the deployment settings. Lower priorities run first.
-
-## Enable the Wook pilot
-
-Use the same read-only extractor mount and add these settings to the API service.
-
-```yaml
-environment:
-  Extractors__Providers__wook__Enabled: "true"
-  Extractors__Providers__wook__NavigationOrigins__0: https://www.wook.pt
-  Extractors__Providers__wook__ResourceOrigins__0: https://www.wook.pt
-  Extractors__Providers__wook__ResourceOrigins__1: https://img.wook.pt
-```
-
-The Wook package looks up metadata and covers by ISBN, searches by title
-and author, and resolves existing Wook edition identifiers. It checks the product
-ISBN before downloading a cover. The metadata and cover priorities default
-to 5 and 0 respectively. Set `Priority` and `CoverPriority` under the
-provider settings to override them. The author profile operation can be
-enabled separately.
-
-Replace `extractors/wook/extract.js` and restart the API to update the pilot.
-Restore the previous script and restart to roll back, or remove the Wook
-enable setting and recreate the service to stop using that package for ISBN lookups.
-
-## Enable the Goodreads pilot
-
-Mount the same extractor directory and enable the Goodreads package.
-
-```yaml
-environment:
-  Extractors__Providers__goodreads__Enabled: "true"
-  Extractors__Providers__goodreads__NavigationOrigins__0: https://www.goodreads.com
-  Extractors__Providers__goodreads__ResourceOrigins__0: https://www.goodreads.com
-  Extractors__Providers__goodreads__ResourceOrigins__1: https://images-na.ssl-images-amazon.com
-  Extractors__Providers__goodreads__ResourceOrigins__2: https://i.gr-assets.com
-```
-
-The package opens the edition details and verifies the returned ISBN before
-fetching the cover. It uses structured contributor credits when available.
-CDN approvals are optional for metadata-only deployments. The cover operation
-is activated by default when at least one cover origin is approved. Deployments
-can select a different subset with `EnabledOperations`, for example
-`Extractors__Providers__goodreads__EnabledOperations__0=metadata`. Goodreads
-responses that require an access challenge still need live validation.
-
-## Enable the Amazon and ISBNdb cover pilots
-
-Enable either pilot with the following origin approvals. The Amazon pilot
-requires a search-result ASIN matching the requested ISBN or its equivalent
-ISBN-10. ISBNdb requires a matching ISBN on the product page. Both open the
-image through Playwright and preserve their existing fallback priorities.
-
-```yaml
-environment:
-  Extractors__Providers__amazon__Enabled: "true"
-  Extractors__Providers__amazon__NavigationOrigins__0: https://www.amazon.com
-  Extractors__Providers__amazon__ResourceOrigins__0: https://m.media-amazon.com
-  Extractors__Providers__amazon__ResourceOrigins__1: https://images-na.ssl-images-amazon.com
-  Extractors__Providers__isbndb__Enabled: "true"
-  Extractors__Providers__isbndb__NavigationOrigins__0: https://isbndb.com
-  Extractors__Providers__isbndb__ResourceOrigins__0: https://isbndb.com
-  Extractors__Providers__isbndb__ResourceOrigins__1: https://images.isbndb.com
-```
-
-## Configure API packages
-
-The Open Library, Google Books and Hardcover packages build their requests
-and map responses in JavaScript. Existing external edition provider settings
-and credential keys still apply. With the bundled packages, enable the
-desired providers under `ExternalEditionSearch:Providers` and supply the
-required secrets.
-
-For a custom package directory, approve the API origins and explicitly bind
-the credential in your deployment. For example:
-
-```yaml
-environment:
-  Extractors__Providers__googlebooks__Enabled: "true"
-  Extractors__Providers__googlebooks__ResourceOrigins__0: https://www.googleapis.com
-  Extractors__Providers__googlebooks__Credential__Origin: https://www.googleapis.com
-  Extractors__Providers__googlebooks__Credential__PathPrefix: /books/v1/volumes
-  Extractors__Providers__googlebooks__Credential__Mode: query
-  Extractors__Providers__googlebooks__Credential__Parameter: key
-```
-
-A binding uses either `query` with a parameter name or `bearer`. Use the
-existing `ExternalEditionSearch:Providers:<providerId>:CredentialKey` to
-reference the deployment's secret. Keep the secret out of the manifest and
-script. For a custom Hardcover package, bind `bearer` to
-`https://api.hardcover.app` and `/v1/graphql`. A custom Open Library package
-needs approvals for `https://openlibrary.org` and `https://en.wikipedia.org`
-and uses the existing optional contact email.
-
-`api` in the manifest declares the provider ID, display name, credential
-requirement and minimum request interval. The provider ID preserves the
-identity stored by previous deployments. `host.http(url, options)` accepts
-GET requests and POST requests with a JSON object body. It returns
-`{status, body}`. `host.isbn(value)` normalizes an ISBN and `host.fail(status)`
-reports an upstream failure. The transport caps requests and response sizes,
-rejects redirects, checks public HTTPS destinations and adds credentials only
-within the approved binding. The browser host operations are available only
-to browser packages.
-
-## Enable author biographies
-
-Once a provider is enabled, opt in to biography extraction independently by
-setting `Extractors__Providers__wook__AuthorBiographyEnabled`,
-`Extractors__Providers__bertrand__AuthorBiographyEnabled` or
-`Extractors__Providers__goodreads__AuthorBiographyEnabled` to `true`.
-Run an author refresh to exercise the pilot.
+## Author biographies
 
 The `authorBiography` operation receives a name and up to three known editions.
 It follows a matching credit from a verified edition to its profile and returns
@@ -211,8 +84,7 @@ Keep a copy of the currently installed script. Replace only
 single-container topology, restart `app`. Compare the container image
 ID before and after the restart and verify an ISBN lookup and cover import.
 Restore the previous script and restart to roll back. To return to the
-previous configuration, remove the provider's enable setting and recreate
-the service with the updated Compose configuration.
+previous configuration, set `Extractors__Providers__bertrand__Enabled=false` and restart the API.
 
 ## Version 1 contract
 
@@ -322,8 +194,8 @@ browser extractor tests with local HTTP response fixtures.
 
 ## Deployment limits
 
-The manifest declares what a package can request. Deployment configuration
-approves enabled operations, origins and credential bindings. The API shares
+The manifest declares what a package can request. Deployment policy can
+restrict operations and origins. The API shares
 the following limits across browser and API extractors. Set lower ceilings
 under `Extractors:Limits` using settings such as
 `Extractors__Limits__ConcurrentExecutions=2`.
@@ -355,8 +227,8 @@ provider ID with the key. The database upgrade assigns Open Library to
 recognizable historical keys and preserves unrecognized keys for lookup when
 exactly one enabled package claims the key.
 
-CI validates all eight bundled manifests against the schema and deployment
-approvals. The Docker smoke test builds and starts the combined image and
+CI validates all bundled manifests against the schema and checks
+that credential bindings use declared resource origins. The Docker smoke test builds and starts the combined image and
 the split API with its Playwright services. It checks the packaged inventory
 and runs Google Books edition search, Wook metadata, and Amazon and ISBNdb
 cover extraction with deterministic upstream fixtures.

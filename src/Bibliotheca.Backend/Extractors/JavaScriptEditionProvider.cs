@@ -9,6 +9,11 @@ internal sealed class JavaScriptEditionProvider(ExtractorDefinition definition, 
 {
     public string Id => definition.Manifest.Id;
     public string Name => definition.Manifest.Name ?? Id;
+    public bool EnabledByManifest => true;
+    public bool SupportsSearch => definition.Manifest.Operations.Contains("editionSearch");
+    public int DefaultPriority => definition.Priority;
+    public int DefaultTimeoutSeconds => definition.Manifest.EditionSearchTimeoutSeconds;
+    public int DefaultResultLimit => definition.Manifest.EditionSearchResultLimit;
 
     public async Task<IReadOnlyList<ExternalEdition>> SearchAsync(string title, string? author, int limit,
         string? credential, CancellationToken cancellationToken)

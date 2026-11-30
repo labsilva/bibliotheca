@@ -8,7 +8,8 @@ using Microsoft.AspNetCore.WebUtilities;
 namespace Bibliotheca.Backend.Extractors;
 
 internal sealed record ApiExtractorSettings(string ProviderId, string Name, int MinimumIntervalMs = 0,
-    int? ContactIntervalMs = null, bool RequiresCredential = false, string? AuthorKeyPattern = null);
+    int? ContactIntervalMs = null, bool RequiresCredential = false, string? AuthorKeyPattern = null,
+    ApiCredentialSettings? Credential = null);
 internal sealed record ApiCredentialSettings(string Origin, string Mode, string? Parameter = null, string? PathPrefix = null);
 internal sealed record ApiRequestOptions(string? Method = null, JsonElement? Body = null, int? TimeoutMs = null);
 
@@ -29,7 +30,8 @@ internal sealed class ApiExtractorRuntime(IHttpClientFactory clients, IConfigura
         executionDeadline.CancelAfter(policy.ApiTimeout);
         var token = executionDeadline.Token;
         var api = definition.Manifest.Api!;
-        var contact = configuration[$"ExternalEditionSearch:Providers:{api.ProviderId}:ContactEmail"];
+        var contact = configuration[$"Extractors:Providers:{definition.Manifest.Id}:EditionSearch:ContactEmail"] ??
+            configuration[$"ExternalEditionSearch:Providers:{api.ProviderId}:ContactEmail"];
         if (!System.Net.Mail.MailAddress.TryCreate(contact, out var address) || address.Address != contact) contact = null;
         var interval = contact is null ? api.MinimumIntervalMs : api.ContactIntervalMs ?? api.MinimumIntervalMs;
         using var client = clients.CreateClient(api.ProviderId);

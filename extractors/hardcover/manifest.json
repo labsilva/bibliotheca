@@ -14,6 +14,11 @@
     "providerId": "hardcover",
     "name": "Hardcover",
     "minimumIntervalMs": 1000,
-    "requiresCredential": true
+    "requiresCredential": true,
+    "credential": {
+      "origin": "https://api.hardcover.app",
+      "mode": "bearer",
+      "pathPrefix": "/v1/graphql"
+    }
   }
 }

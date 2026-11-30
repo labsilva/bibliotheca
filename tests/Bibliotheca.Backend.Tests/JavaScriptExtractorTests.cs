@@ -71,7 +71,7 @@ public class JavaScriptExtractorTests
     }
 
     [Fact]
-    public void RestartReadsUpdatedScriptAndRequiresExplicitApproval()
+    public void PackageDiscoveryReadsUpdatedScriptAndHonoursDeploymentOriginRestrictions()
     {
         var root = Directory.CreateTempSubdirectory();
         try
@@ -80,14 +80,7 @@ public class JavaScriptExtractorTests
             File.Copy(Path.Combine(AppContext.BaseDirectory, "extractor-fixture", "manifest.json"),
                 Path.Combine(provider.FullName, "manifest.json"));
             var script = Path.Combine(provider.FullName, "extract.js");
-            var settings = new Dictionary<string, string?>
-            {
-                ["Directory"] = root.FullName,
-                ["Providers:bertrand:Enabled"] = "true",
-                ["Providers:bertrand:NavigationOrigins:0"] = Origin,
-                ["Providers:bertrand:ResourceOrigins:0"] = Origin,
-                ["Providers:bertrand:ResourceOrigins:1"] = "https://img.bertrand.pt"
-            };
+            var settings = new Dictionary<string, string?> { ["Directory"] = root.FullName };
             File.WriteAllText(script, "first");
             var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
             var first = Assert.Single(ExtractorCatalog.Load(config, root.FullName));
@@ -377,7 +370,7 @@ public class JavaScriptExtractorTests
                 [$"Providers:{id}:ResourceOrigins:0"] = cdn,
                 [$"Providers:{id}:ResourceOrigins:1"] = id == "amazon" ? "https://images-na.ssl-images-amazon.com" : origin
             }).Build();
-            var definition = Assert.Single(ExtractorCatalog.Load(configuration, AppContext.BaseDirectory));
+            var definition = Assert.Single(ExtractorCatalog.Load(configuration, AppContext.BaseDirectory), item => item.Manifest.Id == id);
             Assert.Equal(id == "amazon" ? 2 : 100, definition.Priority);
             var fetcher = new JavaScriptExtractorFetcher(definition, runtime);
             var cover = await fetcher.FetchCoverAsync(isbn, default);
@@ -666,7 +659,7 @@ public class JavaScriptExtractorTests
             ["Providers:wook:ResourceOrigins:0"] = origin,
             ["Providers:wook:ResourceOrigins:1"] = imageOrigin
         }).Build();
-        var definition = Assert.Single(ExtractorCatalog.Load(configuration, AppContext.BaseDirectory));
+        var definition = Assert.Single(ExtractorCatalog.Load(configuration, AppContext.BaseDirectory), item => item.Manifest.Id == "wook");
         Assert.Equal(5, definition.Priority);
         Assert.Equal(0, definition.CoverPriority);
         var requests = new List<string>();

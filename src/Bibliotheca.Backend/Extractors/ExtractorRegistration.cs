@@ -1,4 +1,6 @@
 using Bibliotheca.Backend.Fetchers;
+using Bibliotheca.Backend.Options;
+using Microsoft.Extensions.Options;
 using Bibliotheca.Backend.Services;
 
 namespace Bibliotheca.Backend.Extractors;
@@ -53,7 +55,7 @@ internal static class ExtractorRegistration
                 services.AddSingleton<ICoverFetcher>(provider =>
                     new JavaScriptExtractorFetcher(provider.GetRequiredKeyedService<IExtractor>(id),
                         definition.CoverPriority ?? definition.Priority));
-            if (definition.AuthorBiographyEnabled && definition.Manifest.Operations.Contains("authorBiography"))
+            if (definition.Manifest.Operations.Contains("authorBiography"))
                 services.AddSingleton<IAuthorBiographyLookup>(provider =>
                     new JavaScriptAuthorBiographyLookup(provider.GetRequiredKeyedService<IExtractor>(id)));
         }
@@ -81,22 +83,35 @@ internal static class ExtractorRegistration
         return services;
     }
 
-    private static IReadOnlyList<ExtractorDefinition> LoadDefinitions(IConfigurationSection settings, string contentRoot)
+    public static void LogExtractorInventory(this IServiceProvider services, IConfiguration configuration, ILogger logger)
     {
-        if (settings["Directory"] is not null)
-            return ExtractorCatalog.Load(settings, contentRoot);
-
-        using var defaults = typeof(ExtractorRegistration).Assembly.GetManifestResourceStream("BundledExtractorSettings")
-            ?? throw new InvalidOperationException("Bundled extractor settings are missing.");
-        var configuration = new ConfigurationBuilder()
-            .AddJsonStream(defaults)
-            .AddInMemoryCollection(new Dictionary<string, string?>
+        var definitions = services.GetServices<ExtractorDefinition>().ToArray();
+        var adapters = services.GetServices<IExternalEditionProvider>().ToLookup(provider => provider.Id);
+        var options = services.GetRequiredService<IOptions<ExternalEditionSearchOptions>>().Value;
+        logger.LogInformation("External extractors loaded: {Count} from {ExtractorSource}.", definitions.Length,
+            configuration["Extractors:Directory"] is null ? "bundled packages" : "custom directory");
+        foreach (var definition in definitions)
+        {
+            var manifest = definition.Manifest;
+            var providerId = manifest.Api?.ProviderId ?? manifest.Id;
+            var overrides = options.Providers.GetValueOrDefault(providerId);
+            var editionState = adapters[providerId].FirstOrDefault() is { } adapter
+                ? EditionProviderPolicy.Resolve(adapter, overrides, configuration).State : null;
+            var credentialMissing = manifest.Api?.RequiresCredential == true &&
+                (definition.Credential is null || string.IsNullOrWhiteSpace(EditionProviderPolicy.ReadCredential(
+                    configuration, providerId, true, EditionProviderPolicy.CredentialKey(configuration, providerId))));
+            var operations = manifest.Operations.Select(operation =>
             {
-                ["Directory"] = Path.Combine(AppContext.BaseDirectory, "bundled-extractors")
-            })
-            .AddConfiguration(settings)
-            .Build();
-        return ExtractorCatalog.Load(configuration, contentRoot);
+                var state = operation is "editionSearch" or "editionResolve" ? editionState :
+                    credentialMissing ? "requiresConfiguration" : "active";
+                return $"{operation}={state}";
+            });
+            logger.LogInformation("External extractor {ExtractorId} ({Transport}) capabilities: {Capabilities}.",
+                manifest.Id, manifest.Api is null ? "Playwright" : "API",
+                manifest.Operations.Length == 0 ? "none enabled" : string.Join(", ", operations));
+        }
     }
 
+    private static IReadOnlyList<ExtractorDefinition> LoadDefinitions(IConfigurationSection settings, string contentRoot) =>
+        ExtractorCatalog.Load(settings, contentRoot, Path.Combine(AppContext.BaseDirectory, "bundled-extractors"));
 }

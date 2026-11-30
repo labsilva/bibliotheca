@@ -11,29 +11,34 @@ internal static class ExtractorCatalog
         UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
     };
 
-    public static IReadOnlyList<ExtractorDefinition> Load(IConfiguration configuration, string contentRoot)
+    public static IReadOnlyList<ExtractorDefinition> Load(IConfiguration configuration, string contentRoot,
+        string defaultDirectory = "extractors")
     {
         var definitions = new List<ExtractorDefinition>();
-        var root = Path.GetFullPath(configuration["Directory"] ?? "extractors", contentRoot);
+        var root = Path.GetFullPath(configuration["Directory"] ?? defaultDirectory, contentRoot);
         var providers = configuration.GetSection("Providers");
         var directories = Directory.Exists(root)
             ? Directory.EnumerateDirectories(root).Where(directory => File.Exists(Path.Combine(directory, "manifest.json")))
                 .ToDictionary(directory => Path.GetFileName(directory)!, StringComparer.Ordinal)
             : new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var provider in providers.GetChildren().Where(provider => provider.GetValue<bool>("Enabled")))
+        foreach (var provider in providers.GetChildren().Where(provider => provider.GetValue<bool?>("Enabled") == true))
+            if (!directories.Keys.Contains(provider.Key, StringComparer.OrdinalIgnoreCase))
+                throw new InvalidDataException($"Enabled extractor '{provider.Key}' has no manifest in the extractor directory.");
+
+        foreach (var (id, directory) in directories.OrderBy(entry => entry.Key, StringComparer.Ordinal))
         {
-            var id = provider.Key;
+            var provider = providers.GetSection(id);
+            if (provider.GetValue<bool?>("Enabled") == false) continue;
             if (!Regex.IsMatch(id, @"\A[a-z][a-z0-9-]{0,63}\z"))
                 throw new InvalidDataException("Invalid extractor identifier.");
 
-            if (!directories.TryGetValue(id, out var directory))
-                throw new InvalidDataException($"Enabled extractor '{id}' has no manifest in the extractor directory.");
             if ((File.GetAttributes(directory) & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidDataException($"Enabled extractor '{id}' must be installed as a local directory.");
             var manifest = JsonSerializer.Deserialize<ExtractorManifest>(
                 ReadFile(Path.Combine(directory, "manifest.json"), 16_384), JsonOptions);
             if (manifest is null || manifest.Id != id || manifest.ContractVersion != 1 ||
-                manifest.Entry != "extract.js" || manifest.Operations is not { Length: > 0 } ||
+                manifest.Entry != "extract.js" || manifest.EditionSearchTimeoutSeconds is < 1 or > 60 ||
+                manifest.EditionSearchResultLimit is < 1 or > 100 || manifest.Operations is not { Length: > 0 } ||
                 manifest.Operations.Any(operation => manifest.Api is not null
                     ? operation is not ("editionSearch" or "editionResolve" or "authorProfile")
                     : operation is not ("metadata" or "cover" or "editionSearch" or "editionResolve" or "authorBiography")) ||
@@ -45,14 +50,16 @@ internal static class ExtractorCatalog
                 throw new InvalidDataException($"Invalid version 1 manifest for extractor '{id}'.");
 
             ValidateOrigins(manifest.NavigationOrigins, provider.GetSection("NavigationOrigins").Get<string[]>(), manifest.Api is null);
-            var approvedResources = provider.GetSection("ResourceOrigins").Get<string[]>() ?? [];
+            var approvedResources = provider.GetSection("ResourceOrigins").Get<string[]>();
             ValidateOrigins(manifest.ResourceOrigins, approvedResources, false);
             var optionalResources = manifest.OptionalResourceOrigins ?? [];
             ValidateOrigins(optionalResources, optionalResources, false);
+            var availableOptionalResources = approvedResources is null
+                ? optionalResources : optionalResources.Intersect(approvedResources, StringComparer.Ordinal).ToArray();
             manifest = manifest with
             {
                 RequireAuthorEvidence = manifest.Operations.Contains("authorBiography"),
-                ResourceOrigins = manifest.ResourceOrigins.Concat(optionalResources.Intersect(approvedResources, StringComparer.Ordinal))
+                ResourceOrigins = manifest.ResourceOrigins.Concat(availableOptionalResources)
                     .Distinct(StringComparer.Ordinal).ToArray()
             };
             var enabledOperations = provider.GetSection("EnabledOperations").Get<string[]>();
@@ -62,9 +69,11 @@ internal static class ExtractorCatalog
                     throw new InvalidDataException($"Extractor '{id}' enables an undeclared operation.");
                 manifest = manifest with { Operations = manifest.Operations.Intersect(enabledOperations, StringComparer.Ordinal).ToArray() };
             }
-            else if (manifest.CoverRequiresOptionalOrigin &&
-                !optionalResources.Intersect(approvedResources, StringComparer.Ordinal).Any())
+            if (manifest.CoverRequiresOptionalOrigin && availableOptionalResources.Length == 0)
                 manifest = manifest with { Operations = manifest.Operations.Where(operation => operation != "cover").ToArray() };
+
+            if (provider.GetValue<bool?>("AuthorBiographyEnabled") == false)
+                manifest = manifest with { Operations = manifest.Operations.Where(operation => operation != "authorBiography").ToArray() };
 
             if (manifest.Api is { } apiSettings && manifest.Operations.Contains("authorProfile"))
             {
@@ -92,7 +101,11 @@ internal static class ExtractorCatalog
                         (!prefix.StartsWith('#') || evidence.ProfilePath is null))
                     throw new InvalidDataException("Invalid extractor author evidence policy.");
             }
-            var credential = provider.GetSection("Credential").Get<ApiCredentialSettings>();
+            var declaredCredential = manifest.Api?.Credential;
+            if (declaredCredential is not null &&
+                (declaredCredential.PathPrefix is null || manifest.Api?.RequiresCredential != true))
+                throw new InvalidDataException($"Extractor '{id}' must declare a credential requirement and path scope.");
+            var credential = declaredCredential ?? provider.GetSection("Credential").Get<ApiCredentialSettings>();
             if (credential is not null && (manifest.Api is null ||
                 !manifest.ResourceOrigins.Contains(credential.Origin, StringComparer.Ordinal) ||
                 credential.Mode is not ("bearer" or "query") ||
@@ -102,7 +115,7 @@ internal static class ExtractorCatalog
             definitions.Add(new(manifest, ReadFile(Path.Combine(directory, manifest.Entry), 131_072),
                 provider.GetValue("Priority", manifest.Priority),
                 provider.GetValue<int?>("CoverPriority") ?? manifest.CoverPriority,
-                provider.GetValue<bool>("AuthorBiographyEnabled"), credential));
+                credential));
         }
         return definitions;
     }
@@ -136,7 +149,7 @@ internal static class ExtractorCatalog
         if (declared is null || (required && declared.Length == 0) || declared.Any(origin =>
             !Uri.TryCreate(origin, UriKind.Absolute, out var uri) || !ExtractorDefinition.Allows(uri, [origin]) ||
             !StringComparer.Ordinal.Equals(uri.GetLeftPart(UriPartial.Authority), origin) ||
-            !(approved ?? []).Contains(origin, StringComparer.Ordinal)))
+            (approved is not null && !approved.Contains(origin, StringComparer.Ordinal))))
             throw new InvalidDataException("Extractor declares an invalid or unapproved HTTPS origin.");
     }
 

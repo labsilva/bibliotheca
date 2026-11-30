@@ -94,6 +94,47 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256
+        },
+        "credential": {
+          "type": "object",
+          "properties": {
+            "origin": {
+              "type": "string",
+              "pattern": "^https://[a-zA-Z0-9.-]+$"
+            },
+            "mode": {
+              "enum": [
+                "query",
+                "bearer"
+              ]
+            },
+            "parameter": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]+$"
+            },
+            "pathPrefix": {
+              "type": "string",
+              "pattern": "^(?:/[A-Za-z0-9._~-]+)+$"
+            }
+          },
+          "required": [
+            "origin",
+            "mode",
+            "pathPrefix"
+          ],
+          "additionalProperties": false,
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "query"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "parameter"
+            ]
+          }
         }
       },
       "required": [
@@ -105,6 +146,18 @@
         "contactIntervalMs": [
           "minimumIntervalMs"
         ]
+      },
+      "dependentSchemas": {
+        "credential": {
+          "required": [
+            "requiresCredential"
+          ],
+          "properties": {
+            "requiresCredential": {
+              "const": true
+            }
+          }
+        }
       }
     },
     "name": {
@@ -227,6 +280,18 @@
           "preserveBiographyOrigin"
         ]
       }
+    },
+    "editionSearchTimeoutSeconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 60,
+      "default": 15
+    },
+    "editionSearchResultLimit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 100,
+      "default": 20
     }
   },
   "required": [

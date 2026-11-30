@@ -13,6 +13,12 @@
   "api": {
     "providerId": "googleBooks",
     "name": "Google Books",
-    "requiresCredential": true
+    "requiresCredential": true,
+    "credential": {
+      "origin": "https://www.googleapis.com",
+      "mode": "query",
+      "parameter": "key",
+      "pathPrefix": "/books/v1/volumes"
+    }
   }
 }

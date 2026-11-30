@@ -109,8 +109,6 @@ internal static class ExtractorCheckCommand
 
         if (operation == "authorBiography")
         {
-            if (!definition.AuthorBiographyEnabled)
-                return new("failed", "package_or_operation_not_enabled", 2);
             var lookup = services.GetServices<IAuthorBiographyLookup>().Single(item => item.Id == id);
             if (options["--isbn"].Any(isbn => EditionIsbn.Normalize(isbn) is null))
                 return new("failed", "invalid_isbn", 2);
@@ -129,14 +127,14 @@ internal static class ExtractorCheckCommand
         var api = services.GetServices<IExternalEditionProvider>()
             .SingleOrDefault(item => string.Equals(item.Id, id, StringComparison.OrdinalIgnoreCase));
         if (api is null) return new("failed", "package_or_operation_not_enabled", 2);
-        var settings = configuration.GetSection($"{ExternalEditionSearchOptions.SectionName}:Providers:{api.Id}")
-            .Get<ExternalEditionProviderOptions>() ?? new();
+        var overrides = configuration.GetSection($"{ExternalEditionSearchOptions.SectionName}:Providers:{api.Id}")
+            .Get<ExternalEditionProviderOptions>();
+        var settings = EditionProviderPolicy.Resolve(api, overrides, configuration);
         if (!settings.Enabled)
             return new("failed", "edition_provider_not_enabled", 2);
-        var credential = string.IsNullOrWhiteSpace(settings.CredentialKey) ? null : configuration[settings.CredentialKey];
-        if ((api.RequiresCredential || !string.IsNullOrWhiteSpace(settings.CredentialKey)) &&
-            string.IsNullOrWhiteSpace(credential))
+        if (settings.State == "requiresConfiguration")
             return new("failed", "credential_not_configured", 2);
+        var credential = settings.Credential;
         if (settings.TimeoutSeconds is < 1 or > 60 || settings.ResultLimit is < 1 or > 100)
             return new("failed", "invalid_edition_provider_settings", 2);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);

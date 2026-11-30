@@ -73,6 +73,7 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
                     ["ExternalEditionSearch:Providers:openLibrary:Enabled"] = "false",
+                    ["Extractors:Providers:wook:EditionSearch:Enabled"] = "false",
                     ["ExternalEditionSearch:Providers:primary:Enabled"] = "true",
                     ["ExternalEditionSearch:Providers:primary:Priority"] = "1",
                     ["ExternalEditionSearch:Providers:primary:ResultLimit"] = "3",
@@ -127,7 +128,9 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.DoesNotContain("TestProviderSecret", statusJson);
             var statuses = JsonSerializer.Deserialize<ExternalProviderStatus[]>(statusJson, JsonSerializerOptions.Web)!;
             Assert.Equal("active", Assert.Single(statuses, row => row.Id == "primary").State);
-            Assert.False(Assert.Single(statuses, row => row.State == "requiresConfiguration").Available);
+            var unconfiguredStatus = Assert.Single(statuses, row => row.Id == "unconfigured");
+            Assert.Equal("requiresConfiguration", unconfiguredStatus.State);
+            Assert.False(unconfiguredStatus.Available);
             Assert.All(statuses.Where(row => row.Id is "disabled" or "openLibrary"), status =>
             {
                 Assert.Equal("disabled", status.State);
@@ -264,6 +267,7 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
                     new Dictionary<string, string?>
                     {
                         ["ExternalEditionSearch:Providers:openLibrary:ContactEmail"] = "test@example.invalid",
+                        ["Extractors:Providers:wook:EditionSearch:Enabled"] = "false",
                     }));
                 if (!useDevelopmentDefault)
                     builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
@@ -303,20 +307,7 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
         var directory = Directory.CreateTempSubdirectory("bibliotheca-title-providers-tests-");
         try
         {
-            const string settings = """
-                {
-                  "ExternalEditionSearch": {
-                    "Providers": {
-                      "openLibrary": { "Enabled": true, "TimeoutSeconds": 15, "CredentialKey": null },
-                      "wook": { "Enabled": true, "TimeoutSeconds": 15, "CredentialKey": null },
-                      "hardcover": { "Enabled": true, "CredentialKey": "ExternalEditionSecrets:Hardcover" }
-                    }
-                  },
-                  "ExternalEditionSecrets": { "Hardcover": null }
-                }
-                """;
-            using var json = new MemoryStream(Encoding.UTF8.GetBytes(settings));
-            var configuration = new ConfigurationBuilder().AddJsonStream(json);
+            var configuration = new ConfigurationBuilder().AddInMemoryCollection();
             if (customDirectory)
                 configuration.AddInMemoryCollection(new Dictionary<string, string?>
                 {
@@ -331,8 +322,7 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             using var concurrency = new SemaphoreSlim(4);
             var search = new ExternalEditionSearch(
                 serviceProvider.GetServices<IExternalEditionProvider>(),
-                Microsoft.Extensions.Options.Options.Create(config.GetSection("ExternalEditionSearch")
-                    .Get<Bibliotheca.Backend.Options.ExternalEditionSearchOptions>()!),
+                Microsoft.Extensions.Options.Options.Create(new Bibliotheca.Backend.Options.ExternalEditionSearchOptions()),
                 config, db, concurrency, Microsoft.Extensions.Logging.Abstractions.NullLogger<ExternalEditionSearch>.Instance);
             var providers = search.GetProviders();
 
@@ -346,6 +336,11 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
                 Assert.True(Assert.Single(providers, provider => provider.Id == "openLibrary").Available);
                 Assert.True(Assert.Single(providers, provider => provider.Id == "wook").Available);
                 Assert.Equal("requiresConfiguration", Assert.Single(providers, provider => provider.Id == "hardcover").State);
+                config["ExternalEditionSecrets:Hardcover"] = "fixture-token";
+                config["Extractors:Providers:wook:EditionSearch:Enabled"] = "false";
+                providers = search.GetProviders();
+                Assert.True(Assert.Single(providers, provider => provider.Id == "hardcover").Available);
+                Assert.Equal("disabled", Assert.Single(providers, provider => provider.Id == "wook").State);
             }
         }
         finally
@@ -522,11 +517,8 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Extractors:Directory"] = root.FullName,
-                ["Extractors:Providers:fixture:Enabled"] = "true",
-                ["Extractors:Providers:fixture:NavigationOrigins:0"] = "https://fixture.example",
                 ["Extractors:Providers:fixture:Priority"] = "4",
-                ["Extractors:Providers:wook:Enabled"] = "true",
-                ["Extractors:Providers:wook:NavigationOrigins:0"] = "https://www.wook.pt"
+                ["Extractors:Providers:unused:Enabled"] = "false"
             }).Build();
             await using var services = new ServiceCollection()
                 .AddLogging().AddOptions()
@@ -558,7 +550,7 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             services.GetServices<IBookFetcher>().Cast<JavaScriptExtractorFetcher>().Select(item => item.Id).Order(StringComparer.Ordinal));
         Assert.Equal(["amazon", "bertrand", "goodreads", "isbndb", "wook"],
             services.GetServices<ICoverFetcher>().Cast<JavaScriptExtractorFetcher>().Select(item => item.Id).Order(StringComparer.Ordinal));
-        Assert.Equal(["bertrand", "wook"],
+        Assert.Equal(["bertrand", "goodreads", "wook"],
             services.GetServices<IAuthorBiographyLookup>().Select(item => item.Id).Order(StringComparer.Ordinal));
         Assert.Equal(["googleBooks", "hardcover", "openLibrary", "wook"],
             services.GetServices<IExternalEditionProvider>().Select(item => item.Id).Order(StringComparer.Ordinal));

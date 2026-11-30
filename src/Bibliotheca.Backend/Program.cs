@@ -304,6 +304,7 @@ public class Program
             });
 
         var app = builder.Build();
+        app.Services.LogExtractorInventory(app.Configuration, app.Logger);
 
         try
         {

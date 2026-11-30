@@ -140,73 +140,26 @@ import even during a provider outage.
 `GET /api/external-editions/providers` lists registered providers with their ID, name,
 state (`active`, `disabled`, or `requiresConfiguration`), and `available` flag.
 Availability indicates configuration readiness. Search failures are reported per request.
-ISBN metadata and covers come from enabled JavaScript extractor packages.
-Enable at least one package for each capability. Bibliotheca tries packages
-in priority order and can continue to the next package if a lookup fails.
-See [JavaScript extractors](docs/javascript-extractors.md#use-the-package-registry)
-for deployment settings and provider-specific checks.
-
-Providers are registered as `IExternalEditionProvider` implementations. Open
-Library is enabled by default in Development. In other environments, enable
-it explicitly. Use these variables to enable it and identify your installation
-to Open Library:
+The backend discovers installed packages at startup and logs their capabilities
+and configuration readiness. The same package can provide ISBN metadata,
+covers, edition search and author enrichment. Open Library and Wook search are
+available with the bundled manifests. Google Books and Hardcover become
+available when the backend receives their respective server-side secrets.
 
 ```dotenv
-ExternalEditionSearch__Providers__openLibrary__Enabled=true
-ExternalEditionSearch__Providers__openLibrary__ContactEmail=<your contact address>
-```
-
-Open Library requests share a limiter per backend instance. Requests with a
-contact address are paced below three per second. Requests without an address
-are paced at one per second. Search resolves the editions of up to three matching
-works and retains editions already loaded if a subsequent work lookup fails.
-See [Open Library's API usage guidelines](https://openlibrary.org/developers/api).
-
-Google Books is registered and starts disabled. To enable it, supply your Google
-Books API key through the server's deployment secrets:
-
-```dotenv
-ExternalEditionSearch__Providers__googleBooks__Enabled=true
-ExternalEditionSearch__Providers__googleBooks__CredentialKey=ExternalEditionSecrets:GoogleBooks
 ExternalEditionSecrets__GoogleBooks=<key supplied by deployment>
-```
-
-Google Books returns up to 40 volumes per search. Missing keys are reported in
-provider status. Quota errors appear in the search's failed providers list.
-Review Google's [API terms](https://developers.google.com/terms#e-prohibitions-on-content)
-and [Books branding rules](https://developers.google.com/books/branding) before enabling
-Google Books for the federated workflow.
-
-Hardcover uses a server-side personal access token with catalogue read access.
-It is disabled by default and paces outbound queries at one per second per
-backend instance. To enable it, configure:
-
-```dotenv
-ExternalEditionSearch__Providers__hardcover__Enabled=true
-ExternalEditionSearch__Providers__hardcover__CredentialKey=ExternalEditionSecrets:Hardcover
 ExternalEditionSecrets__Hardcover=<token supplied by deployment>
+Extractors__Providers__openlibrary__EditionSearch__ContactEmail=<optional contact address>
 ```
 
-See [Hardcover's API guide](https://docs.hardcover.app/api/getting-started/) for
-token scopes, quota and usage guidance.
-
-Configure providers on the backend under `ExternalEditionSearch:Providers:<id>`.
-Providers default to disabled. Lower `Priority` values take precedence for display
-metadata and result order. The default priority is 100. `TimeoutSeconds` defaults
-to 5 (1–60), and `ResultLimit` defaults to 20 (1–100).
-`ExternalEditionSearch:MaxConcurrentRequests` caps simultaneous provider calls
-across searches in a backend instance and defaults to 4 (1–32).
-Provider implementations must pass the supplied cancellation token through to
-upstream requests. The timeout starts when a provider call acquires a slot.
-
-For a registered provider with ID `example`, these environment variables enable it
-and point to a separate server-side credential supplied by the deployment:
-
-```dotenv
-ExternalEditionSearch__Providers__example__Enabled=true
-ExternalEditionSearch__Providers__example__CredentialKey=ExternalEditionSecrets:Example
-ExternalEditionSecrets__Example=<credential supplied by deployment>
-```
+Use `Extractors:Providers:<id>` to restrict an installed package. For example,
+`Enabled=false` disables the whole package and
+`EditionSearch:Enabled=false` disables its edition lookup. Legacy
+`ExternalEditionSearch:Providers:<id>` overrides are still honored when the
+corresponding package setting is absent. The manifest supplies search defaults,
+and `ExternalEditionSearch:MaxConcurrentRequests` controls shared capacity.
+See [JavaScript extractors](docs/javascript-extractors.md#use-the-package-registry)
+for the manifest contract and policy examples.
 
 The provider status endpoint exposes neither the credential nor its configuration key.
 See [the HTTP examples](src/Bibliotheca.Backend/ExternalEditionSearch.http).

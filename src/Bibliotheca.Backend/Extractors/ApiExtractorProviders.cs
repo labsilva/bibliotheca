@@ -1,3 +1,4 @@
+using Bibliotheca.Backend.Options;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Bibliotheca.Backend.Fetchers;
@@ -11,6 +12,12 @@ internal sealed class ApiEditionExtractor(ExtractorDefinition definition, ApiExt
     public string Id => definition.Manifest.Api!.ProviderId;
     public string Name => definition.Manifest.Api!.Name;
     public bool RequiresCredential => definition.Manifest.Api!.RequiresCredential;
+    public bool EnabledByManifest => true;
+    public bool SupportsSearch => definition.Manifest.Operations.Contains("editionSearch");
+    public int DefaultPriority => definition.Priority;
+    public int DefaultTimeoutSeconds => definition.Manifest.EditionSearchTimeoutSeconds;
+    public int DefaultResultLimit => definition.Manifest.EditionSearchResultLimit;
+    public bool HasCredentialBinding => !RequiresCredential || definition.Credential is not null;
 
     public async Task<IReadOnlyList<ExternalEdition>> SearchAsync(string title, string? author, int limit,
         string? credential, CancellationToken cancellationToken) =>
@@ -79,9 +86,11 @@ internal sealed class ApiAuthorProfileExtractor(IEnumerable<ExtractorDefinition>
         if (authors.Count == 0) return results;
         foreach (var definition in packages)
         {
+            var credential = Credential(definition);
+            if (!CanRun(definition, credential)) continue;
             var json = await runtime.RunAsync(definition, "authorProfile",
                 new { book.Isbn, book.Title, book.Subtitle, book.Url, authors, includeBiography },
-                Credential(definition), token);
+                credential, token);
             var profiles = JsonSerializer.Deserialize<ProfileResult[]>(json, AuthorBiographyResult.JsonOptions);
             if (profiles is null || profiles.Length > authors.Count ||
                 profiles.Any(item => item is null || item.Profile is null || !authors.Contains(item.Name, StringComparer.Ordinal)) ||
@@ -104,8 +113,10 @@ internal sealed class ApiAuthorProfileExtractor(IEnumerable<ExtractorDefinition>
                 definition.Manifest.Api!.ProviderId == providerId) && MatchesKey(definition, sourceAuthorKey)).Take(2).ToArray();
         if (candidates.Length != 1) return null;
         var definition = candidates[0];
+        var credential = Credential(definition);
+        if (!CanRun(definition, credential)) return null;
         var json = await runtime.RunAsync(definition, "authorProfile", new { sourceAuthorKey, name = authorName },
-            Credential(definition), token);
+            credential, token);
         var profile = JsonSerializer.Deserialize<AuthorProfile>(json, AuthorBiographyResult.JsonOptions);
         if (profile is null) return null;
         if (profile.SourceAuthorKey != sourceAuthorKey)
@@ -113,10 +124,15 @@ internal sealed class ApiAuthorProfileExtractor(IEnumerable<ExtractorDefinition>
         return Validate(profile, definition);
     }
 
+    private static bool CanRun(ExtractorDefinition definition, string? credential) =>
+        definition.Manifest.Api?.RequiresCredential != true ||
+        definition.Credential is not null && !string.IsNullOrWhiteSpace(credential);
+
     private string? Credential(ExtractorDefinition definition)
     {
-        var key = configuration[$"ExternalEditionSearch:Providers:{definition.Manifest.Api!.ProviderId}:CredentialKey"];
-        return string.IsNullOrWhiteSpace(key) ? null : configuration[key];
+        var key = EditionProviderPolicy.CredentialKey(configuration, definition.Manifest.Api!.ProviderId);
+        return EditionProviderPolicy.ReadCredential(configuration, definition.Manifest.Api.ProviderId,
+            definition.Manifest.Api.RequiresCredential, key);
     }
 
     private static AuthorProfile Validate(AuthorProfile profile, ExtractorDefinition definition)

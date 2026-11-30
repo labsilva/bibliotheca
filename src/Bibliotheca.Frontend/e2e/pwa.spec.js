@@ -324,29 +324,7 @@ test('a rejected ISBN import can be retried successfully', async ({ page }) => {
   await expect(page.getByText(/Book queued for import|O livro vai ser obtido/)).toBeVisible()
 })
 
-test('a barcode photo fills the ISBN field', async ({ page }) => {
-  await page.goto('/dashboard')
-  await page.getByTitle('Add', { exact: true }).filter({ visible: true }).click()
-  await page.getByRole('button', { name: 'Scan barcode' }).click()
-
-  // EAN-13 for 9780140328721, with white margins on both sides.
-  const modules = '10101110110001001010011100110010011101000110101010100001011011001001000100010011011001100110101'
-  const bars = Array.from(modules, (bit, index) =>
-    bit === '1' ? `<rect x="${(index + 12) * 4}" y="10" width="4" height="140"/>` : '',
-  ).join('')
-  const barcode = `<svg xmlns="http://www.w3.org/2000/svg" width="476" height="160"><rect width="100%" height="100%" fill="white"/>${bars}</svg>`
-  await page.locator('input[type="file"]').setInputFiles({
-    name: 'isbn.svg',
-    mimeType: 'image/svg+xml',
-    buffer: Buffer.from(barcode),
-  })
-
-  await expect(page.getByRole('dialog', { name: 'Scan barcode' })).toHaveCount(0)
-  await expect(page.getByRole('textbox')).toHaveValue('9780140328721')
-})
-
-test('a live scan queues a batch and reopens its persisted progress on mobile', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+async function installTestCamera(page) {
   await page.addInitScript(() => {
     const canvas = document.createElement('canvas')
     canvas.width = 480
@@ -356,9 +334,9 @@ test('a live scan queues a batch and reopens its persisted progress on mobile', 
     Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: async () => stream })
     let modules
     function drawBarcode() {
+      frame.fillStyle = 'white'
+      frame.fillRect(0, 0, canvas.width, canvas.height)
       if (modules) {
-        frame.fillStyle = 'white'
-        frame.fillRect(0, 0, canvas.width, canvas.height)
         frame.fillStyle = 'black'
         for (let i = 0; i < modules.length; i++) {
           if (modules[i] === '1') frame.fillRect((i + 12) * 4, 10, 4, 155)
@@ -378,6 +356,24 @@ test('a live scan queues a batch and reopens its persisted progress on mobile', 
       modules = '101' + leftCode + '01010' + rightCode + '101'
     }
   })
+}
+
+test('a live barcode scan fills the ISBN field and closes the scanner on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await installTestCamera(page)
+  await page.goto('/dashboard')
+  await page.getByTitle('Add', { exact: true }).filter({ visible: true }).click()
+  await page.getByRole('button', { name: 'Scan barcode' }).click()
+  const scanner = page.getByRole('dialog', { name: 'Scan barcode' })
+  await expect(scanner.getByText('Align the book’s ISBN barcode inside the guide.')).toBeVisible()
+  await page.evaluate(() => window.showTestBarcode('9780140328721'))
+  await expect(scanner).toHaveCount(0)
+  await expect(page.getByRole('textbox')).toHaveValue('9780140328721')
+})
+
+test('a live scan queues a batch and reopens its persisted progress on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await installTestCamera(page)
   const imports = []
   await page.route('**/api/library/shelves', route =>
     route.fulfill({ json: { shelves: [{ shelveId: 5, shelve: 'Fiction' }] } }))

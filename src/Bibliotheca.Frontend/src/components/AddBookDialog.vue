@@ -72,7 +72,7 @@
       </form>
     </div>
 
-    <BarcodePhotoModal v-model:open="scanning" @decoded="isbn = $event" />
+    <BarcodeScanModal v-model:open="scanning" @decoded="isbn = $event" />
   </dialog>
 
   <div v-if="notification" class="notification" role="status">{{ notification }}</div>
@@ -83,7 +83,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import BarcodeBatch from './BarcodeBatch.vue'
 import ImportHistory from './ImportHistory.vue'
 import { recordImport, importEntries } from '@/composables/useImportHistory'
-import BarcodePhotoModal from './BarcodePhotoModal.vue'
+import BarcodeScanModal from './BarcodeScanModal.vue'
 import ExternalEditionSearch from './ExternalEditionSearch.vue'
 import { importBook } from '@/composables/useBooks'
 

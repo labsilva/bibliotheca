@@ -29,11 +29,23 @@ Use the .NET target in the project files and the Node version in `.node-version`
 
 Choose checks based on the affected layers and the issue's acceptance criteria. For external providers, use fixtures in automated tests and report separately what was verified with a live credential. Keep provider credentials in local or deployment secret configuration.
 
+## Development workflow
+
+- Before editing, inspect the current branch and working tree. Continue on the
+  matching `feature/<feature-name>` branch if one exists. For new work, create
+  a `feature/<feature-name>` branch from `origin/master`. Use a short,
+  descriptive name such as `feature/barcode-scanner` and preserve existing edits.
+- Prefer an associated GitHub issue. Use the issue supplied by the user or look
+  for a matching open issue before creating one. Continue development if no issue
+  is available. Create an issue only when authorized.
+- When opening a pull request, use `master` as the base and reference the
+  associated issue when one exists.
+
 ## Working from GitHub
 
 Use `$bibliotheca-issues` to list open issues or retrieve an issue by number. The skill reads the live backlog with authenticated GitHub CLI (`gh`) against `labsilva/bibliotheca`, including comments and sub-issues where relevant.
 
-Use `$bibliotheca-deliver` with the selected issue number to implement and validate the change. An authorized delivery also updates the applicable GitHub Projects status, posts a report and closes the issue once the work is published and the acceptance criteria are met. State the scope of publication and GitHub updates in the request.
+Use `$bibliotheca-deliver` to implement and validate the change. Pass the selected issue number when available. An authorized delivery also updates the applicable GitHub Projects status, posts a report and closes the issue once the work is published and the acceptance criteria are met. State the scope of publication and GitHub updates in the request.
 
 ## Official .NET skills
 

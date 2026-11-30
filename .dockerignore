@@ -4,6 +4,10 @@ dist
 .gitignore
 Dockerfile*
 docker-compose*.yml
+!docker-compose.app.yml
+/seccomp.json
+/.bibliotheca-setup-*
+/.bibliotheca-setup.lock
 *.log
 .vscode
 .env*

@@ -82,8 +82,8 @@ import previously captured Wook product HTML. These paths read local data.
 
 Keep a copy of the currently installed script. Replace only
 `extractors/bertrand/extract.js` and restart the API service using
-`docker compose restart api` with the deployment's Compose files. For the
-single-container topology, restart `app`. Compare the container image
+`docker compose restart api` with the split deployment's Compose files. For the
+integrated image deployment, run `docker compose -f docker-compose.app.yml restart bibliotheca`. Compare the container image
 ID before and after the restart and verify an ISBN lookup and cover import.
 Restore the previous script and restart to roll back. To return to the
 previous configuration, set `Extractors__Providers__bertrand__Enabled=false` and restart the API.
@@ -137,6 +137,9 @@ Node.js on PATH to start the loopback proxy. The bundled browser service
 advertises its scoped proxy through endpoint discovery. When using a direct
 WebSocket endpoint, set `Playwright__ExtractorProxy` to the scoped proxy
 address as seen by Chromium. Keep the proxy on a private network.
+When upgrading a remote browser, rebuild and recreate the browser and egress
+services with the matching image. `/health` reports Chromium readiness.
+Check `extractorProxy` in the `/endpoint` response to verify proxy discovery.
 
 API-only packages continue to use the backend's bounded HTTP transport for
 JSON requests, with credential handling and origin policy managed by the
@@ -175,8 +178,9 @@ Compose deployment, use:
 docker compose exec -T -w /app api dotnet Bibliotheca.Backend.dll extractors check bertrand cover --isbn 9789897417931
 ```
 
-For the single-container deployment, use the `app` service and execute the
-command as the application user with `docker compose exec -T -u app -w /app app`.
+For the integrated image deployment, use
+`docker compose -f docker-compose.app.yml exec -T -w /app bibliotheca` with the
+same command.
 
 Use `extractors help` for the other operations. The command writes a JSON
 summary to stdout and diagnostics to stderr. Exit status 0 means a match, 1

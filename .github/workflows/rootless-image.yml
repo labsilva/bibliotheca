@@ -1,0 +1,28 @@
+name: Rootless integrated image
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/rootless-image.yml
+      - docker-compose.app.yml
+      - docker/app/**
+      - docker/playwright/**
+      - docker/web/runtime-config.mjs
+      - setup.mjs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rootless-image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build the integrated image
+        run: docker build --file docker/app/Dockerfile --tag bibliotheca-rootless:ci .
+      - name: Verify setup and service isolation
+        run: bash docker/app/test-rootless.sh bibliotheca-rootless:ci

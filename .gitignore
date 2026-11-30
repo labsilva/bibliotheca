@@ -35,6 +35,7 @@ src/Bibliotheca.Backend/wwwroot/temp
 *.sln.docstates
 *.env
 .env.*
+!/.env.example
 *.launchSettings.json
 
 # User-specific files (MonoDevelop/Xamarin Studio)

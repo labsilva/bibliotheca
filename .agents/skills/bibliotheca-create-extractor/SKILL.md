@@ -14,4 +14,10 @@ fields the application needs and the pages or API records that prove them.
 3. Validate with fixtures that cover a confirmed match and a wrong edition, ambiguous author, or blocked destination where relevant. Run `extractors check` with the deployment approvals, then verify the result through the usual application interface and identify the provider that actually supplied it.
 4. Document the deployment settings and the update and rollback procedure. Record fixture and live results separately, including any provider access or credential blocker.
 
+When a package changes configuration, update the root
+[`.env.example`](../../../.env.example) and
+[`appsettings.example.json`](../../../appsettings.example.json) in the same
+change. Include the provider ID, activation settings, approved origins and
+any credential binding. Use placeholders for secrets.
+
 Keep scripts and fixtures free of deployment credentials and private captures.

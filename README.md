@@ -45,6 +45,11 @@ If using Docker Desktop, you might have to enable `Use containerd for pulling an
 for it to work.
 
 ## Running
+See [`.env.example`](.env.example) for Compose, API and frontend environment
+variables and [`appsettings.example.json`](appsettings.example.json) for the
+backend settings. Copy the sections relevant to your deployment and supply
+credentials separately.
+
 For a new self-hosted installation, run the setup assistant from the repository
 root with Node.js and OpenSSL installed.
 

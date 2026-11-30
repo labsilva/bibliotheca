@@ -604,8 +604,11 @@ public class JavaScriptExtractorTests
         const string externalId = "livro/original/123";
         const string canonical = origin + "/livro/new-slug/123";
         const string html = """
-            <table><caption><p class="font-medium">Fixture edition</p></caption>
+            <table><caption><p class="font-medium">Fixture edition</p>
+            <p class="authors">de <a href="#author-42">Jane Doe</a></p></caption>
             <tr><td>Editor:</td><td>Publisher</td></tr></table>
+            <div class="author"><a id="author-42" href="/autor/jane-doe/42">(ver mais) sobre Jane Doe</a></div>
+            <div class="authors portlet-product-author-456"><a href="/autor/another-author/43">Another Author</a></div>
             """;
         var script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "provider-fixtures", "wook", "extract.js"));
         var definition = new ExtractorDefinition(new("wook", 1, "extract.js",
@@ -633,6 +636,8 @@ public class JavaScriptExtractorTests
         Assert.Equal(externalId, resolved.ExternalId);
         Assert.Equal(canonical, resolved.SourceUrl);
         Assert.Equal("Publisher", resolved.Publisher);
+        Assert.Equal("Jane Doe", resolved.Author);
+        Assert.True(resolved.Details?.HasStructuredAuthors);
         Assert.Null(resolved.Isbn);
     }
 

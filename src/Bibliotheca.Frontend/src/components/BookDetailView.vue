@@ -35,11 +35,12 @@
             />
           </div>
           <div class="tabs">
-            <WishlistToggle :key="book.book.bookId" :wishlist="wishlist" :book-id="book.book.bookId" :isbn="book.book.isbn" />
             <ContributorsList :contributors="book.book.authors" />
           </div>
         </div>
         <div class="actions">
+          <WishlistToggle :key="book.book.bookId" :wishlist="wishlist" :book-id="book.book.bookId"
+                          :isbn="book.book.isbn" icon-only />
           <button disabled title="Editing is unavailable">✎</button>
           <button :disabled="saving.refresh" title="Refresh metadata" @click="emit('refresh')">
             <font-awesome-icon icon="fa-solid fa-refresh" />

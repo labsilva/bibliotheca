@@ -61,3 +61,25 @@ it('adds catalogue and external books to the selected shelf and keeps them on th
   expect(wrapper.findAll('.items li')).toHaveLength(2)
   expect(api.delete).not.toHaveBeenCalled()
 })
+
+it('lights the bookmark only while the catalogue book is on the wishlist', async () => {
+  api.get.mockResolvedValueOnce({ data: [] })
+  api.post.mockResolvedValueOnce({ data: { id: 22, bookId: 42 } })
+  api.delete.mockResolvedValueOnce({})
+  const wrapper = mount({
+    components: { WishlistToggle },
+    setup: () => ({ wishlist: useWishlist() }),
+    template: '<WishlistToggle :wishlist="wishlist" :book-id="42" icon-only />',
+  }, { global: { stubs: ['font-awesome-icon'] } })
+  await flushPromises()
+  const button = wrapper.get('button[aria-label="Wishlist"]')
+  expect(button.attributes('aria-pressed')).toBe('false')
+  expect(button.attributes('title')).toBe('Add to wishlist')
+  await button.trigger('click')
+  await flushPromises()
+  expect(button.attributes('aria-pressed')).toBe('true')
+  expect(button.attributes('title')).toBe('Remove from wishlist')
+  await button.trigger('click')
+  await flushPromises()
+  expect(button.attributes('aria-pressed')).toBe('false')
+})

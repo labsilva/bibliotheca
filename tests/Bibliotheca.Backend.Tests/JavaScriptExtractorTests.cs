@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json;
 using Bibliotheca.Backend.Extractors;
 using Bibliotheca.Backend.Fetchers;
 using Bibliotheca.Backend.Options;
@@ -289,7 +290,10 @@ public class JavaScriptExtractorTests
             var folder = id == "bertrand" ? Path.Combine(AppContext.BaseDirectory, "extractor-fixture") :
                 Path.Combine(AppContext.BaseDirectory, "provider-fixtures", id);
             var script = await File.ReadAllTextAsync(Path.Combine(folder, "extract.js"));
-            var definition = new ExtractorDefinition(new(id, 1, "extract.js", ["authorBiography"], [origin], [origin], RequireAuthorEvidence: true), script, 6);
+            var manifest = JsonSerializer.Deserialize<ExtractorManifest>(
+                await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "bundled-extractors", id, "manifest.json")),
+                AuthorBiographyResult.JsonOptions)!;
+            var definition = new ExtractorDefinition(manifest with { ResourceOrigins = [origin] }, script, 6);
             var lookup = new JavaScriptAuthorBiographyLookup(definition, runtime);
             AuthorBiographyEdition[] editions = [new(Isbn, id == "wook" ? "livro/example/1" : null)];
 
@@ -576,21 +580,34 @@ public class JavaScriptExtractorTests
     }
 
     [Fact]
-    public async Task ApiPackageCanSelectVerifiedCandidatesButCannotInventReferences()
+    public async Task ApiPackageCredentialsAreBoundToOneOriginAndRedirectsAreRejected()
     {
-        var manifest = new ExtractorManifest("googlebooks", 1, "extract.js", ["editionSearch"], [],
-            ["https://www.googleapis.com"]);
+        const string api = "https://api.example";
+        const string other = "https://other.example";
+        var requests = new List<Uri>();
+        var runtime = new ApiExtractorRuntime(new FixtureClientFactory(request =>
+        {
+            requests.Add(request.RequestUri!);
+            return request.RequestUri!.Host == "other.example"
+                ? new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(api + "/private") } }
+                : new(HttpStatusCode.OK) { Content = new StringContent("{}") };
+        }), new ConfigurationBuilder().Build(), NullLogger<ApiExtractorRuntime>.Instance);
+        using var lifetime = runtime;
+        var manifest = new ExtractorManifest("fixture", 1, "extract.js", ["editionSearch"], [],
+            [api, other], Api: new("fixture", "Fixture", RequiresCredential: true));
         var definition = new ExtractorDefinition(manifest, """
-            async function extract(host, operation, candidates) {
-                return [candidates.findIndex(candidate => candidate.title === "Keep")];
+            async function extract(host) {
+                await host.http("https://api.example/public");
+                await host.http("https://api.example/search/books");
+                await host.http("https://other.example/redirect");
+                return [];
             }
-            """, 6);
-        ExternalEdition[] candidates = [new("one", "Skip"), new("two", "Keep")];
-        var selected = await ApiExtractorSelection.SelectAsync(definition, "editionSearch", candidates, default);
-        Assert.Equal(new[] { 1 }, selected);
-        await Assert.ThrowsAsync<InvalidDataException>(() => ApiExtractorSelection.SelectAsync(
-            definition with { Script = "async function extract() { return [42]; }" },
-            "editionSearch", candidates, default));
+            """, 6, Credential: new(api, "query", "key", "/search"));
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => new ApiEditionExtractor(definition, runtime)
+            .SearchAsync("Book", null, 4, "test-secret", default));
+        Assert.Equal([api + "/public", api + "/search/books?key=test-secret", other + "/redirect"],
+            requests.Select(uri => uri.AbsoluteUri));
     }
 
     [ExtractorBrowserFact]

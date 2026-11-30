@@ -229,7 +229,7 @@ public partial class HttpApplicationTests
                     "authors":[{"key":"/authors/OL1A"},{"key":"/authors/OL2A"}]}
                     """,
                 "/isbn/9780140328721.json" or "/books/OL1M.json" => """
-                    {"key":"/books/OL1M","title":"Fantastic Mr. Fox","isbn_10":["0140328726"],
+                    {"key":"/books/OL1M","title":"Fantastic Mr. Fox","isbn_13":["9789720046833"],"isbn_10":["0140328726"],
                     "authors":[{"key":"/authors/OL1A"},{"key":"/authors/OL2A"},{"key":"/authors/OL3A"}]}
                     """,
                 "/authors/OL1A.json" when mode.StartsWith("wiki") => """

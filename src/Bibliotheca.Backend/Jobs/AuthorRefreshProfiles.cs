@@ -12,66 +12,48 @@ internal sealed class AuthorRefreshProfiles(ILogger<AuthorRefreshWorker> logger)
         Author? author, CancellationToken cancellationToken)
     {
         AuthorProfile? profile = null;
-        AuthorBiographyResult? wook = null;
-        AuthorBiographyResult? bertrand = null;
-        AuthorBiographyResult? additional = null;
+        var biographies = new List<AuthorBiographyCandidate>();
         string? error = author is null ? "The author was deleted." : null;
         if (author is not null)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(90));
-            Exception? openFailure = null;
+            Exception? profileFailure = null;
             try
             {
                 var lookup = services.GetRequiredService<IAuthorProfileLookup>();
                 try { profile = await FindProfileAsync(database, lookup, author, timeout.Token); }
                 catch (Exception exception) when (!timeout.IsCancellationRequested)
                 {
-                    openFailure = exception;
-                    logger.LogWarning("Open Library author refresh failed for {AuthorId}: {FailureType}", author.AuthorId, exception.GetType().Name);
+                    profileFailure = exception;
+                    logger.LogWarning("API author profile refresh failed for {AuthorId}: {FailureType}", author.AuthorId, exception.GetType().Name);
                 }
-                var biographyExtractors = services.GetServices<IAuthorBiographyLookup>()
-                    .ToDictionary(extractor => extractor.Id, StringComparer.Ordinal);
-                biographyExtractors.TryGetValue("wook", out var wookExtractor);
-                if (wookExtractor is not null)
+                var extractors = services.GetServices<IAuthorBiographyLookup>()
+                    .OrderBy(extractor => extractor.Refresh.Order).ThenBy(extractor => extractor.Priority)
+                    .ThenBy(extractor => extractor.Id, StringComparer.Ordinal);
+                var hasBiography = !string.IsNullOrWhiteSpace(author.Biography) ||
+                    !string.IsNullOrWhiteSpace(profile?.Biography);
+                var foundOptional = false;
+                foreach (var extractor in extractors)
                 {
-                    var editions = await database.Books.AsNoTracking().Where(book => book.Authors!.Any(a => a.AuthorId == author.AuthorId))
+                    var policy = extractor.Refresh;
+                    if (!policy.RunWithExistingBiography && (hasBiography || foundOptional)) continue;
+                    var editions = await database.Books.AsNoTracking()
+                        .Where(book => book.Authors!.Any(a => a.AuthorId == author.AuthorId))
                         .OrderBy(book => book.BookId).Select(book => new AuthorBiographyEdition(book.Isbn,
-                            database.BookEditionReferences.Where(r => r.BookId == book.BookId && r.ProviderId == "wook")
-                                .OrderBy(r => r.ExternalId).Select(r => r.ExternalId).FirstOrDefault())).ToArrayAsync(timeout.Token);
-                    var prioritized = editions.OrderByDescending(e => e.ExternalId is not null)
-                        .ThenByDescending(e => EditionIsbn.Normalize(e.Isbn) is not null).Take(3).ToArray();
-                    wook = await FindBiographyAsync(wookExtractor, author, prioritized, timeout.Token);
+                            database.BookEditionReferences.Where(reference => reference.BookId == book.BookId &&
+                                reference.ProviderId == extractor.Id).OrderBy(reference => reference.ExternalId)
+                                .Select(reference => reference.ExternalId).FirstOrDefault())).ToArrayAsync(timeout.Token);
+                    var prioritized = editions.OrderByDescending(edition => edition.ExternalId is not null)
+                        .ThenByDescending(edition => EditionIsbn.Normalize(edition.Isbn) is not null)
+                        .Distinct().Take(3).ToArray();
+                    var result = await FindBiographyAsync(extractor, author, prioritized, timeout.Token);
+                    if (result is null || result.Ambiguous && !policy.ReportAmbiguity) continue;
+                    biographies.Add(new(result, policy));
+                    hasBiography |= !result.Ambiguous && !string.IsNullOrWhiteSpace(result.Biography);
+                    foundOptional |= !policy.RunWithExistingBiography && !result.Ambiguous;
                 }
-                biographyExtractors.TryGetValue("bertrand", out var bertrandExtractor);
-                var additionalExtractors = biographyExtractors.Values
-                    .Where(extractor => extractor.Id is not ("wook" or "bertrand"))
-                    .OrderBy(extractor => extractor.Priority).ThenBy(extractor => extractor.Id, StringComparer.Ordinal).ToArray();
-                if (bertrandExtractor is not null || additionalExtractors.Length > 0)
-                {
-                    var isbns = await database.Books.AsNoTracking()
-                        .Where(book => book.Isbn != null && book.Authors!.Any(a => a.AuthorId == author.AuthorId))
-                        .GroupBy(book => book.Isbn).OrderBy(group => group.Min(book => book.BookId))
-                        .Select(group => group.Key).Take(3).ToArrayAsync(timeout.Token);
-                    var editions = isbns.Select(isbn => new AuthorBiographyEdition(isbn)).ToArray();
-                    var biography = await FindBiographyAsync(bertrandExtractor, author, editions, timeout.Token);
-                    bertrand = biography is { Ambiguous: false } ? biography : null;
-
-                    if (string.IsNullOrWhiteSpace(author.Biography) &&
-                        string.IsNullOrWhiteSpace(profile?.Biography) && string.IsNullOrWhiteSpace(wook?.Biography) &&
-                        string.IsNullOrWhiteSpace(bertrand?.Biography))
-                    {
-                        foreach (var extractor in additionalExtractors)
-                        {
-                            var candidate = await FindBiographyAsync(extractor, author, editions, timeout.Token);
-                            if (candidate is not { Ambiguous: false } || candidate.Biography is null && candidate.PhotoUrl is null) continue;
-                            additional = candidate;
-                            break;
-                        }
-                    }
-
-                }
-                if (openFailure is not null && wook is null && bertrand is null && profile is null && additional is null)
+                if (profileFailure is not null && profile is null && biographies.Count == 0)
                     error = "Author profile providers unavailable.";
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
@@ -80,7 +62,7 @@ internal sealed class AuthorRefreshProfiles(ILogger<AuthorRefreshWorker> logger)
                 error = exception is OperationCanceledException ? "Provider request timed out." : "Could not refresh this author.";
             }
         }
-        return new(profile, wook, bertrand, additional, error);
+        return new(profile, biographies, error);
     }
 
     private async Task<AuthorBiographyResult?> FindBiographyAsync(IAuthorBiographyLookup? extractor, Author author,
@@ -112,18 +94,21 @@ internal sealed class AuthorRefreshProfiles(ILogger<AuthorRefreshWorker> logger)
         }
 
         // A legacy profile needs an edition actually linked to this author. Never search by the name alone.
+        var providers = lookup.EditionProviderIds.ToArray();
         var books = await database.Books.AsNoTracking().Where(book => book.Authors!.Any(person => person.AuthorId == author.AuthorId))
             .OrderBy(book => book.BookId).Select(book => new
             {
                 book.Isbn, book.Title, book.Subtitle,
-                OpenLibraryId = database.BookEditionReferences.Where(reference => reference.BookId == book.BookId &&
-                    reference.ProviderId == OpenLibraryEditionProvider.ProviderId).OrderBy(reference => reference.ExternalId)
-                    .Select(reference => reference.ExternalId).FirstOrDefault()
+                References = database.BookEditionReferences.Where(reference => reference.BookId == book.BookId &&
+                    providers.Contains(reference.ProviderId)).OrderBy(reference => reference.ProviderId)
+                    .ThenBy(reference => reference.ExternalId).Select(reference => new { reference.ProviderId, reference.ExternalId })
+                    .ToArray()
             }).ToArrayAsync(cancellationToken);
         var editions = books.Select(book => new
             {
                 Isbn = EditionIsbn.Normalize(book.Isbn), book.Title, book.Subtitle,
-                Url = book.OpenLibraryId is { } id ? $"https://openlibrary.org/books/{Uri.EscapeDataString(id)}" : null
+                Url = book.References.Select(reference => lookup.GetEditionUrl(reference.ProviderId, reference.ExternalId))
+                    .FirstOrDefault(url => url is not null)
             }).Where(book => book.Url is not null || book.Isbn is not null)
             .OrderByDescending(book => book.Url is not null).DistinctBy(book => book.Url ?? book.Isbn).Take(3);
 
@@ -162,39 +147,35 @@ internal sealed class AuthorRefreshProfiles(ILogger<AuthorRefreshWorker> logger)
     }
 }
 
-internal sealed record AuthorRefreshResolution(AuthorProfile? Profile, AuthorBiographyResult? Wook,
-    AuthorBiographyResult? Bertrand, AuthorBiographyResult? Additional, string? Error)
+internal sealed record AuthorBiographyCandidate(AuthorBiographyResult Result, AuthorRefreshSettings Policy);
+
+internal sealed record AuthorRefreshResolution(AuthorProfile? Profile, IReadOnlyList<AuthorBiographyCandidate> Biographies,
+    string? Error)
 {
-    public bool IsAmbiguous => Wook?.Ambiguous == true;
+    public bool IsAmbiguous => Biographies.Any(candidate => candidate.Result.Ambiguous && candidate.Policy.ReportAmbiguity);
 
     public bool ApplyTo(Author current)
     {
-        var (profile, wook, bertrand, additional, _) = this;
-        var changed = profile is not null && profile.ApplyTo(current, refreshBiography: true);
-        if (wook is { Ambiguous: false })
+        var changed = Profile is not null && Profile.ApplyTo(current, refreshBiography: true);
+        foreach (var (result, policy) in Biographies)
         {
-            if (string.IsNullOrWhiteSpace(current.PhotoUrl) && !string.IsNullOrWhiteSpace(wook.PhotoUrl))
-            { current.PhotoUrl = wook.PhotoUrl; changed = true; }
-            if (!string.IsNullOrWhiteSpace(wook.Biography) && !string.IsNullOrWhiteSpace(wook.SourceUrl) &&
+            if (result.Ambiguous) continue;
+
+            if (string.IsNullOrWhiteSpace(current.PhotoUrl) && !string.IsNullOrWhiteSpace(result.PhotoUrl))
+            {
+                current.PhotoUrl = result.PhotoUrl;
+                changed = true;
+            }
+            if (!string.IsNullOrWhiteSpace(result.Biography) && !string.IsNullOrWhiteSpace(result.SourceUrl) &&
                 (string.IsNullOrWhiteSpace(current.Biography) ||
-                 (current.Biography.Length < 250 && wook.Biography.Length >= current.Biography.Length * 2 &&
-                  current.BiographySourceUrl?.StartsWith("https://openlibrary.org/", StringComparison.Ordinal) == true)))
-            { current.Biography = wook.Biography; current.BiographySourceUrl = wook.SourceUrl; changed = true; }
-        }
-        if (string.IsNullOrWhiteSpace(current.Biography) && bertrand is { Biography: { Length: > 0 } bertrandText })
-        { current.Biography = bertrandText; current.BiographySourceUrl = bertrand.SourceUrl; changed = true; }
-        if (string.IsNullOrWhiteSpace(current.PhotoUrl) && !string.IsNullOrWhiteSpace(bertrand?.PhotoUrl))
-        { current.PhotoUrl = bertrand.PhotoUrl; changed = true; }
-        if (string.IsNullOrWhiteSpace(current.Biography) && additional?.Biography is { } additionalBiography)
-        {
-            current.Biography = additionalBiography;
-            current.BiographySourceUrl = additional.SourceUrl;
-            changed = true;
-        }
-        if (string.IsNullOrWhiteSpace(current.PhotoUrl) && additional?.PhotoUrl is { } photo)
-        {
-            current.PhotoUrl = photo;
-            changed = true;
+                 policy is { ReplaceShortBiographyUnder: { } length, ReplaceBiographySourceOrigin: { } origin } &&
+                    current.Biography.Length < length && result.Biography.Length >= current.Biography.Length * policy.ReplacementLengthMultiplier &&
+                    AuthorProfile.MatchesOrigin(current.BiographySourceUrl, origin)))
+            {
+                current.Biography = result.Biography;
+                current.BiographySourceUrl = result.SourceUrl;
+                changed = true;
+            }
         }
         return changed;
     }

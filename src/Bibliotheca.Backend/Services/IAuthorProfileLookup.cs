@@ -5,6 +5,9 @@ namespace Bibliotheca.Backend.Services;
 
 public interface IAuthorProfileLookup
 {
+    IReadOnlyCollection<string> EditionProviderIds => Array.Empty<string>();
+    string? GetEditionUrl(string providerId, string externalId) => null;
+
     Task<IReadOnlyDictionary<string, AuthorProfile>> FindProfilesAsync(
         FetchedBook book, IReadOnlyList<string> authors, CancellationToken cancellationToken);
 
@@ -14,6 +17,9 @@ public interface IAuthorProfileLookup
 
 public sealed record AuthorProfile(string? SourceAuthorKey, string? PhotoUrl, string? Biography, string? BiographySourceUrl)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal Bibliotheca.Backend.Extractors.AuthorRefreshSettings? RefreshSettings { get; init; }
+
     public bool ApplyTo(Author author, bool refreshBiography = false)
     {
         if (author.SourceAuthorKey is not null && author.SourceAuthorKey != SourceAuthorKey)
@@ -26,9 +32,9 @@ public sealed record AuthorProfile(string? SourceAuthorKey, string? PhotoUrl, st
             changed = true;
         }
 
-        var keepArticle = author.BiographySourceUrl?.StartsWith("https://en.wikipedia.org/", StringComparison.Ordinal) == true
-            && !string.IsNullOrWhiteSpace(author.Biography)
-            && BiographySourceUrl?.StartsWith("https://openlibrary.org/", StringComparison.Ordinal) == true;
+        var keepArticle = RefreshSettings is { PreserveBiographyOrigin: { } preferred, FallbackBiographyOrigin: { } fallback }
+            && MatchesOrigin(author.BiographySourceUrl, preferred) && !string.IsNullOrWhiteSpace(author.Biography)
+            && MatchesOrigin(BiographySourceUrl, fallback);
         if (!keepArticle && (refreshBiography || string.IsNullOrWhiteSpace(author.Biography) || string.IsNullOrWhiteSpace(author.BiographySourceUrl))
             && !string.IsNullOrWhiteSpace(Biography) && !string.IsNullOrWhiteSpace(BiographySourceUrl)
             && (author.Biography != Biography || author.BiographySourceUrl != BiographySourceUrl))
@@ -42,4 +48,8 @@ public sealed record AuthorProfile(string? SourceAuthorKey, string? PhotoUrl, st
             author.SourceAuthorKey ??= SourceAuthorKey;
         return changed;
     }
+
+    internal static bool MatchesOrigin(string? address, string origin) =>
+        Uri.TryCreate(address, UriKind.Absolute, out var uri) && uri.UserInfo.Length == 0 &&
+        uri.GetLeftPart(UriPartial.Authority) == origin;
 }

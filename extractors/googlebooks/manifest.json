@@ -9,5 +9,10 @@
   "navigationOrigins": [],
   "resourceOrigins": [
     "https://www.googleapis.com"
-  ]
+  ],
+  "api": {
+    "providerId": "googleBooks",
+    "name": "Google Books",
+    "requiresCredential": true
+  }
 }

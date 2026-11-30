@@ -43,7 +43,7 @@ internal sealed class ExtractorTransport
             if (status is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } location)
             {
                 if (rejectRedirects)
-                    throw new InvalidDataException("Extractor cover download cannot redirect.");
+                    throw new InvalidDataException("Extractor request cannot redirect.");
                 var next = new Uri(url, location);
                 // A fulfilled browser response keeps the initiating origin.
                 if (sameOriginRedirects && originalOrigin != next.GetLeftPart(UriPartial.Authority))

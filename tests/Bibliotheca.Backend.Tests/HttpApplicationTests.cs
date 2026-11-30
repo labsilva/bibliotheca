@@ -409,7 +409,7 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var wook = root.CreateSubdirectory("wook");
             await File.WriteAllTextAsync(Path.Combine(wook.FullName, "manifest.json"), """
                 {"id":"wook","contractVersion":1,"entry":"extract.js","operations":["cover"],
-                 "navigationOrigins":["https://www.wook.pt"],"resourceOrigins":[]}
+                 "navigationOrigins":["https://www.wook.pt"],"resourceOrigins":[],"coverPriority":0}
                 """);
             await File.WriteAllTextAsync(Path.Combine(wook.FullName, "extract.js"), "async function extract() { return null; }");
 
@@ -467,27 +467,32 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var package = directory.CreateSubdirectory("googlebooks");
             await File.WriteAllTextAsync(Path.Combine(package.FullName, "manifest.json"), """
                 {"id":"googlebooks","contractVersion":1,"entry":"extract.js","operations":["editionSearch","editionResolve"],
-                 "navigationOrigins":[],"resourceOrigins":["https://www.googleapis.com"]}
+                 "navigationOrigins":[],"resourceOrigins":["https://www.googleapis.com"],
+                 "api":{"providerId":"googleBooks","name":"Google Books","requiresCredential":true}}
                 """);
             await File.WriteAllTextAsync(Path.Combine(package.FullName, "extract.js"), """
-                async function extract(host, operation, candidates) {
+                async function extract(host, operation, input) {
                     if (operation === "editionSearch") return [];
-                    return candidates.map((candidate, index) => index);
+                    const reply = await host.http("https://www.googleapis.com/books/v1/volumes/" + input.externalId);
+                    return [{ externalId: reply.body.id, title: reply.body.volumeInfo.title }];
                 }
                 """);
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Extractors:Directory"] = directory.FullName,
                 ["Extractors:Providers:googlebooks:Enabled"] = "true",
-                ["Extractors:Providers:googlebooks:ResourceOrigins:0"] = "https://www.googleapis.com"
+                ["Extractors:Providers:googlebooks:ResourceOrigins:0"] = "https://www.googleapis.com",
+                ["Extractors:Providers:googlebooks:Credential:Origin"] = "https://www.googleapis.com",
+                ["Extractors:Providers:googlebooks:Credential:Mode"] = "query",
+                ["Extractors:Providers:googlebooks:Credential:Parameter"] = "key"
             }).Build();
             var collection = new ServiceCollection().AddLogging().AddExtractors(configuration, directory.FullName);
-            collection.AddHttpClient(GoogleBooksEditionProvider.ProviderId)
+            collection.AddHttpClient("googleBooks")
                 .ConfigurePrimaryHttpMessageHandler(() => new GoogleBooksHandler());
             await using var provider = collection.BuildServiceProvider();
 
             var extractor = Assert.Single(provider.GetServices<IExternalEditionProvider>());
-            Assert.Equal(GoogleBooksEditionProvider.ProviderId, extractor.Id);
+            Assert.Equal("googleBooks", extractor.Id);
             Assert.True(extractor.RequiresCredential);
             Assert.Empty(await extractor.SearchAsync("Matilda", "Roald Dahl", 5, "fixture-key", default));
             var resolved = await Assert.IsAssignableFrom<IExternalEditionResolver>(extractor)

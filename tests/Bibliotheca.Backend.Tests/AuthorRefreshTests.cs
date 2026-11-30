@@ -257,6 +257,8 @@ public class AuthorRefreshTests
     private sealed class BiographyFixture : IAuthorBiographyLookup
     {
         public string Id => "wook";
+        public AuthorRefreshSettings Refresh => new(RunWithExistingBiography: true, ReplaceShortBiographyUnder: 250,
+            ReplaceBiographySourceOrigin: "https://openlibrary.org");
 
         public Task<AuthorBiographyResult?> FindAsync(string name, IReadOnlyList<AuthorBiographyEdition> editions,
             CancellationToken token)
@@ -271,6 +273,8 @@ public class AuthorRefreshTests
     private sealed class WookProfile : IAuthorBiographyLookup
     {
         public string Id => "wook";
+        public AuthorRefreshSettings Refresh => new(RunWithExistingBiography: true, ReplaceShortBiographyUnder: 250,
+            ReplaceBiographySourceOrigin: "https://openlibrary.org");
 
         public Task<AuthorBiographyResult?> FindAsync(string name, IReadOnlyList<AuthorBiographyEdition> editions, CancellationToken token) =>
             Task.FromResult<AuthorBiographyResult?>(new(new string('A', 150), "https://www.wook.pt/autor/linked-author/123", PhotoUrl: "https://img.wook.pt/author.jpg"));
@@ -325,6 +329,9 @@ public class AuthorRefreshTests
     private sealed class ProfileLookup(Func<Task>? beforeLookup = null) : IAuthorProfileLookup
     {
         public int KnownKeyCalls { get; private set; }
+        public IReadOnlyCollection<string> EditionProviderIds => ["openLibrary"];
+        public string? GetEditionUrl(string providerId, string externalId) =>
+            providerId == "openLibrary" ? $"https://openlibrary.org/books/{externalId}" : null;
 
         public async Task<AuthorProfile?> FindProfileByKeyAsync(string sourceAuthorKey, string authorName, CancellationToken cancellationToken)
         {

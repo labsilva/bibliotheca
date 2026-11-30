@@ -49,10 +49,7 @@ public sealed partial class SafeLogMessage : LayoutRenderer
     private static readonly HashSet<string> SafeDataErrors = new(StringComparer.Ordinal)
     {
         "Wook product metadata could not be recognized.",
-        "Wook search results could not be recognized.",
-        "Wook did not return a search or product page.",
-        "Wook catalogue page is unavailable.",
-        "Wook navigation did not return a catalogue page."
+        "A saved Wook import requires a product page."
     };
 
     public static string Redact(string message) => Credentials().Replace(

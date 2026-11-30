@@ -8,7 +8,7 @@ internal sealed record EditionExtractorInput(int Limit, string? Title = null, st
 internal sealed class JavaScriptEditionProvider(ExtractorDefinition definition, ExtractorRuntime runtime) : IExternalEditionProvider, IExternalEditionResolver
 {
     public string Id => definition.Manifest.Id;
-    public string Name => Id == "wook" ? "Wook" : Id;
+    public string Name => definition.Manifest.Name ?? Id;
 
     public async Task<IReadOnlyList<ExternalEdition>> SearchAsync(string title, string? author, int limit,
         string? credential, CancellationToken cancellationToken)

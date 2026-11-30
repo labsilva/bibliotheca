@@ -1,123 +1,129 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Bibliotheca.Backend.Fetchers;
 using Bibliotheca.Backend.Services;
 
 namespace Bibliotheca.Backend.Extractors;
 
-internal static class ApiExtractorProviders
-{
-    public static IServiceCollection AddApiExtractorProviders(this IServiceCollection services, IReadOnlyList<ExtractorDefinition> definitions)
-    {
-        var library = Find("openlibrary");
-        var google = Find("googlebooks");
-        services.AddHttpClient(OpenLibraryEditionProvider.ProviderId);
-        services.AddSingleton<OpenLibraryEditionProvider>();
-        if (library is not null && SupportsEditions(library))
-            services.AddSingleton<IExternalEditionProvider>(provider => new ApiEditionExtractor(library, provider.GetRequiredService<OpenLibraryEditionProvider>()));
-        if (library?.Manifest.Operations.Contains("authorProfile") == true)
-        {
-            services.AddSingleton(provider =>
-                new ApiAuthorProfileExtractor(library, provider.GetRequiredService<OpenLibraryEditionProvider>()));
-            services.AddSingleton<IAuthorPhotoLookup>(provider => provider.GetRequiredService<ApiAuthorProfileExtractor>());
-        }
-        else
-            services.AddSingleton<IAuthorPhotoLookup, EmptyAuthorPhotoLookup>();
-        services.AddSingleton<IAuthorProfileLookup>(provider => provider.GetRequiredService<IAuthorPhotoLookup>());
-        services.AddHttpClient(GoogleBooksEditionProvider.ProviderId)
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })
-            .RemoveAllLoggers();
-        services.AddSingleton<GoogleBooksEditionProvider>();
-        if (google is not null && SupportsEditions(google))
-            services.AddSingleton<IExternalEditionProvider>(provider => new ApiEditionExtractor(google, provider.GetRequiredService<GoogleBooksEditionProvider>()));
-        return services;
-
-        ExtractorDefinition? Find(string id) => definitions.SingleOrDefault(definition => definition.Manifest.Id == id);
-        static bool SupportsEditions(ExtractorDefinition definition) =>
-            definition.Manifest.Operations.Any(operation => operation is "editionSearch" or "editionResolve");
-    }
-}
-
-internal sealed class EmptyAuthorPhotoLookup : IAuthorPhotoLookup
-{
-    public Task<IReadOnlyDictionary<string, string>> FindPhotosAsync(FetchedBook book, IReadOnlyList<string> authors,
-        CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyDictionary<string, string>>(new Dictionary<string, string>());
-}
-
-internal sealed class ApiEditionExtractor(ExtractorDefinition definition, IExternalEditionProvider transport)
+internal sealed class ApiEditionExtractor(ExtractorDefinition definition, ApiExtractorRuntime runtime)
     : IExternalEditionProvider, IExternalEditionResolver
 {
-    public string Id => transport.Id;
-    public string Name => transport.Name;
-    public bool RequiresCredential => transport.RequiresCredential;
+    public string Id => definition.Manifest.Api!.ProviderId;
+    public string Name => definition.Manifest.Api!.Name;
+    public bool RequiresCredential => definition.Manifest.Api!.RequiresCredential;
 
     public async Task<IReadOnlyList<ExternalEdition>> SearchAsync(string title, string? author, int limit,
-        string? credential, CancellationToken cancellationToken)
-    {
-        if (!definition.Manifest.Operations.Contains("editionSearch")) return [];
-        var candidates = await transport.SearchAsync(title, author, limit, credential, cancellationToken);
-        return await SelectAsync("editionSearch", candidates, cancellationToken);
-    }
+        string? credential, CancellationToken cancellationToken) =>
+        limit <= 0 || !definition.Manifest.Operations.Contains("editionSearch") ? [] :
+            await RunAsync("editionSearch", new(Math.Min(limit, 100), title.Trim(), author?.Trim()), credential, cancellationToken);
 
     public async Task<ExternalEdition?> GetEditionAsync(string externalId, string? credential, CancellationToken cancellationToken)
     {
-        if (transport is not IExternalEditionResolver resolver ||
-            !definition.Manifest.Operations.Contains("editionResolve")) return null;
-        var candidate = await resolver.GetEditionAsync(externalId, credential, cancellationToken);
-        return candidate is null ? null :
-            (await SelectAsync("editionResolve", [candidate], cancellationToken)).SingleOrDefault();
+        if (externalId is not { Length: > 0 and <= 256 } || !definition.Manifest.Operations.Contains("editionResolve")) return null;
+        return (await RunAsync("editionResolve", new(1, ExternalId: externalId), credential, cancellationToken)).SingleOrDefault();
     }
 
-    private async Task<IReadOnlyList<ExternalEdition>> SelectAsync(string operation, IReadOnlyList<ExternalEdition> candidates,
+    private async Task<ExternalEdition[]> RunAsync(string operation, EditionExtractorInput input, string? credential,
         CancellationToken token)
     {
-        var selected = await ApiExtractorSelection.SelectAsync(definition, operation, candidates, token);
-        return selected.Select(index => candidates[index]).ToArray();
+        if (RequiresCredential && (definition.Credential is null || string.IsNullOrWhiteSpace(credential)))
+            throw new InvalidOperationException("API extractor requires an approved credential binding and secret.");
+        var json = await runtime.RunAsync(definition, operation, input, credential, token);
+        var entries = JsonSerializer.Deserialize<ExternalEdition[]>(json, AuthorBiographyResult.JsonOptions);
+        if (entries is null || entries.Length > input.Limit ||
+            entries.Any(entry => entry is null || entry.ExternalId is not { Length: > 0 and <= 256 } ||
+                entry.Title is not { Length: > 0 and <= 512 } || string.IsNullOrWhiteSpace(entry.Title) ||
+                input.ExternalId is not null && entry.ExternalId != input.ExternalId ||
+                entry.Isbn is not null && EditionIsbn.Normalize(entry.Isbn) is null))
+            throw new InvalidDataException("API extractor returned an invalid edition.");
+        return entries.Select(entry => entry with
+        {
+            Isbn = EditionIsbn.Normalize(entry.Isbn), SourceUrl = SafeLink(entry.SourceUrl), CoverUrl = SafeLink(entry.CoverUrl)
+        }).ToArray();
     }
+
+    internal static string? SafeLink(string? url) =>
+        url is { Length: <= 2048 } && Uri.TryCreate(url, UriKind.Absolute, out var link) &&
+        link.Scheme is "https" or "http" && link.HostNameType == UriHostNameType.Dns &&
+        link.IsDefaultPort && link.UserInfo.Length == 0 ? url : null;
 }
 
-internal sealed class ApiAuthorProfileExtractor(ExtractorDefinition definition, IAuthorPhotoLookup transport) : IAuthorPhotoLookup
+internal sealed class ApiAuthorProfileExtractor(IEnumerable<ExtractorDefinition> definitions, ApiExtractorRuntime runtime,
+    IConfiguration configuration) : IAuthorPhotoLookup
 {
+    private sealed record ProfileResult(string Name, AuthorProfile Profile);
+    private readonly ExtractorDefinition[] packages = definitions.Where(item => item.Manifest.Api is not null &&
+            item.Manifest.Operations.Contains("authorProfile"))
+        .OrderBy(item => item.Priority).ThenBy(item => item.Manifest.Id, StringComparer.Ordinal).ToArray();
+
+    public IReadOnlyCollection<string> EditionProviderIds => packages
+        .Where(item => item.Manifest.AuthorRefresh?.EditionUrlTemplate is not null)
+        .Select(item => item.Manifest.Api!.ProviderId).ToArray();
+
+    public string? GetEditionUrl(string providerId, string externalId) =>
+        packages.FirstOrDefault(item => item.Manifest.Api!.ProviderId == providerId)?.Manifest.AuthorRefresh?.EditionUrlTemplate
+            is { } template ? ApiEditionExtractor.SafeLink(template.Replace("{id}", Uri.EscapeDataString(externalId), StringComparison.Ordinal)) : null;
+
     public async Task<IReadOnlyDictionary<string, string>> FindPhotosAsync(FetchedBook book, IReadOnlyList<string> authors,
         CancellationToken cancellationToken) =>
-        (await FindProfilesAsync(book, authors, cancellationToken))
-            .Where(pair => pair.Value.PhotoUrl is not null)
+        (await ReadAsync(book, authors, false, cancellationToken)).Where(pair => pair.Value.PhotoUrl is not null)
             .ToDictionary(pair => pair.Key, pair => pair.Value.PhotoUrl!, StringComparer.Ordinal);
 
-    public async Task<IReadOnlyDictionary<string, AuthorProfile>> FindProfilesAsync(FetchedBook book, IReadOnlyList<string> authors,
-        CancellationToken cancellationToken)
+    public Task<IReadOnlyDictionary<string, AuthorProfile>> FindProfilesAsync(FetchedBook book, IReadOnlyList<string> authors,
+        CancellationToken cancellationToken) => ReadAsync(book, authors, true, cancellationToken);
+
+    private async Task<IReadOnlyDictionary<string, AuthorProfile>> ReadAsync(FetchedBook book, IReadOnlyList<string> authors,
+        bool includeBiography, CancellationToken token)
     {
-        var candidates = (await transport.FindProfilesAsync(book, authors, cancellationToken)).ToArray();
-        var selected = await ApiExtractorSelection.SelectAsync(definition, "authorProfile",
-            candidates.Select(pair => new { name = pair.Key, profile = pair.Value }).ToArray(), cancellationToken);
-        return selected.ToDictionary(index => candidates[index].Key, index => candidates[index].Value, StringComparer.Ordinal);
+        var results = new Dictionary<string, AuthorProfile>(StringComparer.Ordinal);
+        if (authors.Count == 0) return results;
+        foreach (var definition in packages)
+        {
+            var json = await runtime.RunAsync(definition, "authorProfile",
+                new { book.Isbn, book.Title, book.Subtitle, book.Url, authors, includeBiography },
+                Credential(definition), token);
+            var profiles = JsonSerializer.Deserialize<ProfileResult[]>(json, AuthorBiographyResult.JsonOptions);
+            if (profiles is null || profiles.Length > authors.Count ||
+                profiles.Any(item => item is null || item.Profile is null || !authors.Contains(item.Name, StringComparer.Ordinal)) ||
+                profiles.Select(item => item.Name).Distinct(StringComparer.Ordinal).Count() != profiles.Length)
+                throw new InvalidDataException("API extractor returned invalid author profiles.");
+            foreach (var item in profiles) results.TryAdd(item.Name, Validate(item.Profile, definition));
+            if (results.Count == authors.Count) break;
+        }
+        return results;
     }
 
-    public async Task<AuthorProfile?> FindProfileByKeyAsync(string sourceAuthorKey, string authorName, CancellationToken cancellationToken)
+    public async Task<AuthorProfile?> FindProfileByKeyAsync(string sourceAuthorKey, string authorName, CancellationToken token)
     {
-        var candidate = await transport.FindProfileByKeyAsync(sourceAuthorKey, authorName, cancellationToken);
-        if (candidate is null) return null;
-        var selected = await ApiExtractorSelection.SelectAsync(definition, "authorProfile",
-            new[] { new { name = authorName, profile = candidate } }, cancellationToken);
-        return selected.Length == 0 ? null : candidate;
+        foreach (var definition in packages)
+        {
+            if (!MatchesKey(definition, sourceAuthorKey)) continue;
+            var json = await runtime.RunAsync(definition, "authorProfile", new { sourceAuthorKey, name = authorName },
+                Credential(definition), token);
+            var profile = JsonSerializer.Deserialize<AuthorProfile>(json, AuthorBiographyResult.JsonOptions);
+            if (profile is null) continue;
+            if (profile.SourceAuthorKey != sourceAuthorKey)
+                throw new InvalidDataException("API extractor returned a different author key.");
+            return Validate(profile, definition);
+        }
+        return null;
     }
-}
 
-internal static class ApiExtractorSelection
-{
-    public static async Task<int[]> SelectAsync<T>(ExtractorDefinition definition, string operation,
-        IReadOnlyList<T> candidates, CancellationToken token)
+    private string? Credential(ExtractorDefinition definition)
     {
-        var input = JsonSerializer.Serialize(candidates, AuthorBiographyResult.JsonOptions);
-        if (input.Length > 512 * 1024)
-            throw new InvalidDataException("API extractor input exceeds its size limit.");
-        var json = await JintExtractorExecutor.EvaluateAsync(definition.Script, operation, input,
-            (_, _, _) => throw new InvalidDataException("API extractor cannot call the transport."),
-            token, definition.Manifest.Id, structuredInput: true);
-        var selection = JsonSerializer.Deserialize<int[]>(json);
-        if (selection is null || selection.Length > candidates.Count ||
-            selection.Any(index => (uint)index >= candidates.Count) || selection.Distinct().Count() != selection.Length)
-            throw new InvalidDataException("API extractor selected an invalid result.");
-        return selection;
+        var key = configuration[$"ExternalEditionSearch:Providers:{definition.Manifest.Api!.ProviderId}:CredentialKey"];
+        return string.IsNullOrWhiteSpace(key) ? null : configuration[key];
     }
+
+    private static AuthorProfile Validate(AuthorProfile profile, ExtractorDefinition definition)
+    {
+        if (!MatchesKey(definition, profile.SourceAuthorKey) || profile.Biography is { Length: > 16_384 })
+            throw new InvalidDataException("API extractor returned invalid author metadata.");
+        return profile with { PhotoUrl = ApiEditionExtractor.SafeLink(profile.PhotoUrl),
+            BiographySourceUrl = ApiEditionExtractor.SafeLink(profile.BiographySourceUrl), RefreshSettings = definition.Manifest.AuthorRefresh };
+    }
+
+    private static bool MatchesKey(ExtractorDefinition definition, string? key) =>
+        key is { Length: > 0 and <= 256 } &&
+        Regex.IsMatch(key, definition.Manifest.Api!.AuthorKeyPattern!, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
 }

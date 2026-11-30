@@ -37,14 +37,25 @@
       "NavigationOrigins": [],
       "ResourceOrigins": [
         "https://www.googleapis.com"
-      ]
+      ],
+      "Credential": {
+        "Origin": "https://www.googleapis.com",
+        "Mode": "query",
+        "Parameter": "key",
+        "PathPrefix": "/books/v1/volumes"
+      }
     },
     "hardcover": {
       "Enabled": true,
       "NavigationOrigins": [],
       "ResourceOrigins": [
         "https://api.hardcover.app"
-      ]
+      ],
+      "Credential": {
+        "Origin": "https://api.hardcover.app",
+        "Mode": "bearer",
+        "PathPrefix": "/v1/graphql"
+      }
     },
     "isbndb": {
       "Enabled": true,

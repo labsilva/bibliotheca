@@ -11,5 +11,17 @@
   "resourceOrigins": [
     "https://openlibrary.org",
     "https://en.wikipedia.org"
-  ]
+  ],
+  "api": {
+    "providerId": "openLibrary",
+    "name": "Open Library",
+    "minimumIntervalMs": 1000,
+    "contactIntervalMs": 350,
+    "authorKeyPattern": "^/authors/OL\\d+A$"
+  },
+  "authorRefresh": {
+    "editionUrlTemplate": "https://openlibrary.org/books/{id}",
+    "preserveBiographyOrigin": "https://en.wikipedia.org",
+    "fallbackBiographyOrigin": "https://openlibrary.org"
+  }
 }

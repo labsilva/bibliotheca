@@ -57,23 +57,25 @@ internal static class ExtractorRegistration
                     new JavaScriptAuthorBiographyLookup(provider.GetRequiredKeyedService<IExtractor>(id)));
         }
 
-        foreach (var definition in definitions.Where(definition => definition.Manifest.NavigationOrigins.Length > 0 &&
-            definition.Manifest.Operations.Any(operation => operation is "editionSearch" or "editionResolve")))
+        services.AddSingleton(provider => new ApiExtractorRuntime(provider.GetRequiredService<IHttpClientFactory>(),
+            configuration, provider.GetRequiredService<ILogger<ApiExtractorRuntime>>()));
+        services.AddSingleton(provider => new ApiAuthorProfileExtractor(definitions,
+            provider.GetRequiredService<ApiExtractorRuntime>(), configuration));
+        services.AddSingleton<IAuthorPhotoLookup>(provider => provider.GetRequiredService<ApiAuthorProfileExtractor>());
+        services.AddSingleton<IAuthorProfileLookup>(provider => provider.GetRequiredService<IAuthorPhotoLookup>());
+
+        foreach (var definition in definitions)
         {
-            services.AddSingleton<IExternalEditionProvider>(provider => new JavaScriptEditionProvider(definition,
-                provider.GetRequiredService<ExtractorRuntime>()));
+            if (definition.Manifest.Api is { } api)
+                services.AddHttpClient(api.ProviderId).ConfigurePrimaryHttpMessageHandler(ExtractorTransport.CreateHandler)
+                    .RemoveAllLoggers();
+            if (definition.Manifest.Operations.Any(operation => operation is "editionSearch" or "editionResolve"))
+            {
+                services.AddSingleton<IExternalEditionProvider>(provider => definition.Manifest.Api is null
+                    ? new JavaScriptEditionProvider(definition, provider.GetRequiredService<ExtractorRuntime>())
+                    : new ApiEditionExtractor(definition, provider.GetRequiredService<ApiExtractorRuntime>()));
+            }
         }
-
-        services.AddApiExtractorProviders(definitions);
-
-        var hardcover = definitions.SingleOrDefault(definition => definition.Manifest.Id == HardcoverEditionProvider.ProviderId);
-        services.AddHttpClient(HardcoverEditionProvider.ProviderId)
-            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })
-            .RemoveAllLoggers();
-        if (hardcover is not null)
-            services.AddSingleton<IExternalEditionProvider>(provider => new HardcoverEditionProvider(
-                provider.GetRequiredService<IHttpClientFactory>(), hardcover,
-                provider.GetRequiredService<ILogger<HardcoverEditionProvider>>()));
         return services;
     }
 

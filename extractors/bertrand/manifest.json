@@ -2,8 +2,27 @@
   "id": "bertrand",
   "contractVersion": 1,
   "entry": "extract.js",
-  "operations": ["metadata", "cover", "authorBiography"],
-  "navigationOrigins": ["https://www.bertrand.pt"],
-  "resourceOrigins": ["https://www.bertrand.pt", "https://img.bertrand.pt"],
-  "requireAuthorEvidence": true
+  "operations": [
+    "metadata",
+    "cover",
+    "authorBiography"
+  ],
+  "navigationOrigins": [
+    "https://www.bertrand.pt"
+  ],
+  "resourceOrigins": [
+    "https://www.bertrand.pt",
+    "https://img.bertrand.pt"
+  ],
+  "requireAuthorEvidence": true,
+  "authorEvidence": {
+    "linkSelector": "a[href*='/autor/']",
+    "readJsonLd": true,
+    "profilePath": "^/autor/[^/]+/([0-9]+)(?:/[0-9]+)?/?$",
+    "editionPath": "^/(?:en/)?(?:livro|ebook|audiolivro)/[^/]+/[0-9]+/?$"
+  },
+  "authorRefresh": {
+    "order": 1,
+    "runWithExistingBiography": true
+  }
 }

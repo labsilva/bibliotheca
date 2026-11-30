@@ -66,7 +66,7 @@ public sealed class AuthorRefreshWorker(IServiceScopeFactory scopes, ILogger<Aut
             item.Error = resolution.Error ?? (current is null ? "The author was deleted." : null);
             var changed = item.Error is null && current is not null && current.AuthorName == author?.AuthorName &&
                 resolution.ApplyTo(current);
-            if (resolution.IsAmbiguous) item.Error = "Wook author identity is ambiguous.";
+            if (resolution.IsAmbiguous) item.Error = "Author identity is ambiguous.";
             item.Status = item.Error is not null ? "failed" : changed ? "updated" : "unchanged";
             await database.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);

@@ -91,9 +91,11 @@ internal static class ExtractorCheckCommand
     private static async Task<Outcome> CheckAsync(IServiceProvider services, IConfiguration configuration,
         string id, string operation, Dictionary<string, List<string>> options, CancellationToken token)
     {
-        var definition = services.GetServices<ExtractorDefinition>().SingleOrDefault(package => package.Manifest.Id == id);
+        var definition = services.GetServices<ExtractorDefinition>().SingleOrDefault(package =>
+            string.Equals(package.Manifest.Id, id, StringComparison.OrdinalIgnoreCase));
         if (definition is null || !definition.Manifest.Operations.Contains(operation))
             return new("failed", "package_or_operation_not_enabled", 2);
+        id = definition.Manifest.Id;
 
         if (operation is "metadata" or "cover")
         {

@@ -31,15 +31,15 @@ internal sealed record AuthorBiographyResult(string? Biography, string? SourceUr
         }
 
         if (source is null || !ExtractorDefinition.Allows(source, manifest.NavigationOrigins) ||
-            !SameProfile(manifest.Id, source, source) || !visited.ContainsKey(source) ||
+            !SameProfile(manifest.AuthorEvidence, source, source) || !visited.ContainsKey(source) ||
             payload.Name is not { Length: > 0 and <= 512 } || Normalize(payload.Name) != Normalize(input.Name) ||
             payload.Biography is { Length: > 16_384 } ||
             (payload.Biography is null && payload.PhotoUrl is null) ||
             payload.EditionIndex is not int index || (uint)index >= input.Editions.Count ||
             !Uri.TryCreate(payload.EditionUrl, UriKind.Absolute, out var editionUrl) || source == editionUrl || !visited.ContainsKey(editionUrl) ||
-            !IsMatchingEdition(manifest.Id, input.Editions[index], payload.Isbn, editionUrl) ||
+            !IsMatchingEdition(manifest.AuthorEvidence, input.Editions[index], payload.Isbn, editionUrl) ||
             manifest.RequireAuthorEvidence && !evidence.Any(link => link.Edition == editionUrl &&
-                link.Name == Normalize(input.Name) && SameProfile(manifest.Id, link.Profile, source)))
+                link.Name == Normalize(input.Name) && SameProfile(manifest.AuthorEvidence, link.Profile, source)))
             throw new InvalidDataException("Extractor biography does not match the author or edition.");
 
         string? photo = null;
@@ -56,29 +56,35 @@ internal sealed record AuthorBiographyResult(string? Biography, string? SourceUr
             new(biography.Length == 0 ? null : biography, source.AbsoluteUri, PhotoUrl: photo);
     }
 
-    internal static bool SameProfile(string provider, Uri expected, Uri actual)
+    internal static bool SameProfile(AuthorEvidenceSettings? policy, Uri expected, Uri actual)
     {
         if (expected.GetLeftPart(UriPartial.Authority) != actual.GetLeftPart(UriPartial.Authority)) return false;
-        if (provider is not ("wook" or "bertrand" or "goodreads")) return expected == actual;
-        var pattern = provider == "goodreads" ? @"^/author/show/([0-9]+)(?:[.\w-]+)?/?$" :
-            @"^/autor/[^/]+/([0-9]+)(?:/[0-9]+)?/?$";
-        var left = Regex.Match(expected.AbsolutePath, pattern);
-        var right = Regex.Match(actual.AbsolutePath, pattern);
-        return left.Success && right.Success && left.Groups[1].Value == right.Groups[1].Value;
+        if (policy?.ProfilePath is null) return expected == actual;
+        var left = ProfileKey(policy, expected);
+        return left is not null && left == ProfileKey(policy, actual);
     }
 
-    private static bool IsMatchingEdition(string provider, AuthorBiographyEdition edition, string? observedIsbn, Uri url)
+    internal static string? ProfileKey(AuthorEvidenceSettings policy, Uri address)
     {
-        if (provider == "goodreads" && !Regex.IsMatch(url.AbsolutePath, @"^/book/show/[0-9]+(?:[.\w-]+)?/?$") ||
-            provider is ("wook" or "bertrand") && !Regex.IsMatch(url.AbsolutePath, @"^/(?:en/)?(?:livro|ebook|audiolivro)/[^/]+/[0-9]+/?$"))
-            return false;
+        if (policy.ProfilePath is not { } pattern) return null;
+        var match = Match(address.AbsolutePath, pattern);
+        return match.Success && match.Groups[1].Success ? match.Groups[1].Value : null;
+    }
+
+    private static bool IsMatchingEdition(AuthorEvidenceSettings? policy, AuthorBiographyEdition edition,
+        string? observedIsbn, Uri url)
+    {
+        if (policy?.EditionPath is { } pattern && !Match(url.AbsolutePath, pattern).Success) return false;
 
         if (EditionIsbn.Normalize(edition.Isbn) is { } isbn)
             return EditionIsbn.Normalize(observedIsbn) == isbn;
 
-        return provider == "wook" && edition.ExternalId is { } id &&
+        return policy?.AcceptEditionReference == true && edition.ExternalId is { } id &&
             url.AbsolutePath.Trim('/').Split('/').Last() == id.Trim('/').Split('/').Last();
     }
+
+    private static Match Match(string value, string pattern) =>
+        Regex.Match(value, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
 
     internal static string Normalize(string name) =>
         new(name.Normalize(NormalizationForm.FormD).Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
@@ -88,6 +94,7 @@ internal interface IAuthorBiographyLookup
 {
     string Id { get; }
     int Priority => 100;
+    AuthorRefreshSettings Refresh => new();
     Task<AuthorBiographyResult?> FindAsync(string name, IReadOnlyList<AuthorBiographyEdition> editions, CancellationToken token);
 }
 
@@ -99,12 +106,13 @@ internal sealed class JavaScriptAuthorBiographyLookup(IExtractor extractor)
 
     public string Id => extractor.Definition.Manifest.Id;
     public int Priority => extractor.Definition.Priority;
+    public AuthorRefreshSettings Refresh => extractor.Definition.Manifest.AuthorRefresh ?? new();
 
     public Task<AuthorBiographyResult?> FindAsync(string name, IReadOnlyList<AuthorBiographyEdition> editions, CancellationToken token)
     {
         if (name.Length is 0 or > 512 || !name.Any(char.IsLetterOrDigit)) return Task.FromResult<AuthorBiographyResult?>(null);
         var candidates = editions.Select(edition => new AuthorBiographyEdition(EditionIsbn.Normalize(edition.Isbn),
-            Id == "wook" && edition.ExternalId is { Length: > 0 and <= 256 } ? edition.ExternalId : null))
+            extractor.Definition.Manifest.AuthorEvidence?.AcceptEditionReference == true && edition.ExternalId is { Length: > 0 and <= 256 } ? edition.ExternalId : null))
             .Where(edition => edition.Isbn is not null || edition.ExternalId is not null).Distinct().Take(3).ToArray();
         return candidates.Length == 0 ? Task.FromResult<AuthorBiographyResult?>(null) :
             extractor.ExtractAuthorAsync(new(name, candidates), token);

@@ -2,9 +2,29 @@
   "id": "goodreads",
   "contractVersion": 1,
   "entry": "extract.js",
-  "operations": ["metadata", "cover", "authorBiography"],
-  "navigationOrigins": ["https://www.goodreads.com"],
-  "resourceOrigins": ["https://www.goodreads.com"],
-  "optionalResourceOrigins": ["https://images-na.ssl-images-amazon.com", "https://i.gr-assets.com"],
-  "requireAuthorEvidence": true
+  "operations": [
+    "metadata",
+    "cover",
+    "authorBiography"
+  ],
+  "navigationOrigins": [
+    "https://www.goodreads.com"
+  ],
+  "resourceOrigins": [
+    "https://www.goodreads.com"
+  ],
+  "optionalResourceOrigins": [
+    "https://images-na.ssl-images-amazon.com",
+    "https://i.gr-assets.com"
+  ],
+  "requireAuthorEvidence": true,
+  "priority": 10,
+  "coverPriority": 1,
+  "coverRequiresOptionalOrigin": true,
+  "authorEvidence": {
+    "linkSelector": ":is(.ContributorLinksList,.BookPageMetadataSection__contributor) a[href*='/author/show/']",
+    "nameSelector": ".ContributorLink__name",
+    "profilePath": "^/author/show/([0-9]+)(?:[.\\w-]+)?/?$",
+    "editionPath": "^/book/show/[0-9]+(?:[.\\w-]+)?/?$"
+  }
 }

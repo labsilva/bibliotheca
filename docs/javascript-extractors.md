@@ -24,7 +24,7 @@ The backend inventories installed manifests at startup and loads only
 enabled packages. A missing or invalid enabled package fails startup
 with a configuration error. Capabilities and deployment priorities
 determine which adapters are registered for the package. Packages
-with an authenticated API use a backend-approved connector.
+with an authenticated API require a deployment-approved credential binding.
 
 ## Use the package registry
 
@@ -36,7 +36,7 @@ operation you want available. When one package fails, Bibliotheca can try
 the next enabled package for that capability.
 
 Edition search, edition resolution and author lookups also use the enabled
-packages. API-backed packages call the existing restricted .NET connectors.
+packages. API-backed packages use the shared HTTP transport.
 
 For authoring and validation, use the [extractor authoring skill](../.agents/skills/bibliotheca-create-extractor/SKILL.md).
 
@@ -138,42 +138,44 @@ environment:
   Extractors__Providers__isbndb__ResourceOrigins__1: https://images.isbndb.com
 ```
 
-## Enable the Hardcover edition pilot
+## Configure API packages
 
-Keep the [Hardcover search settings and deployment secret](../README.md#external-edition-search)
-and add these extractor settings.
+The Open Library, Google Books and Hardcover packages build their requests
+and map responses in JavaScript. Existing external edition provider settings
+and credential keys still apply. With the bundled packages, enable the
+desired providers under `ExternalEditionSearch:Providers` and supply the
+required secrets.
 
-```yaml
-environment:
-  Extractors__Providers__hardcover__Enabled: "true"
-  Extractors__Providers__hardcover__ResourceOrigins__0: https://api.hardcover.app
-```
-
-The script runs in Jint for title and author searches and edition resolution.
-Its `host.hardcover()` calls select from fixed backend operations. The backend
-owns the GraphQL queries, endpoint, credentials, rate limit and edition
-records. The script receives candidate references and can only select
-records returned for that search. This pilot uses HTTP and does not start
-Playwright. Disable the package to remove Hardcover from edition search.
-
-## Enable the Open Library and Google Books packages
-
-Enable the corresponding providers in the existing external edition
-search settings, then enable their extractor packages. Google Books still
-uses the key supplied by the deployment secret store.
+For a custom package directory, approve the API origins and explicitly bind
+the credential in your deployment. For example:
 
 ```yaml
 environment:
-  Extractors__Providers__openlibrary__Enabled: "true"
-  Extractors__Providers__openlibrary__ResourceOrigins__0: https://openlibrary.org
-  Extractors__Providers__openlibrary__ResourceOrigins__1: https://en.wikipedia.org
   Extractors__Providers__googlebooks__Enabled: "true"
   Extractors__Providers__googlebooks__ResourceOrigins__0: https://www.googleapis.com
+  Extractors__Providers__googlebooks__Credential__Origin: https://www.googleapis.com
+  Extractors__Providers__googlebooks__Credential__PathPrefix: /books/v1/volumes
+  Extractors__Providers__googlebooks__Credential__Mode: query
+  Extractors__Providers__googlebooks__Credential__Parameter: key
 ```
 
-These API packages can filter and order verified edition or author records
-through their scripts. The built-in connectors keep upstream requests,
-credentials, identity checks and source identifiers under backend control.
+A binding uses either `query` with a parameter name or `bearer`. Use the
+existing `ExternalEditionSearch:Providers:<providerId>:CredentialKey` to
+reference the deployment's secret. Keep the secret out of the manifest and
+script. For a custom Hardcover package, bind `bearer` to
+`https://api.hardcover.app` and `/v1/graphql`. A custom Open Library package
+needs approvals for `https://openlibrary.org` and `https://en.wikipedia.org`
+and uses the existing optional contact email.
+
+`api` in the manifest declares the provider ID, display name, credential
+requirement and minimum request interval. The provider ID preserves the
+identity stored by previous deployments. `host.http(url, options)` accepts
+GET requests and POST requests with a JSON object body. It returns
+`{status, body}`. `host.isbn(value)` normalizes an ISBN and `host.fail(status)`
+reports an upstream failure. The transport caps requests and response sizes,
+rejects redirects, checks public HTTPS destinations and adds credentials only
+within the approved binding. The browser host operations are available only
+to browser packages.
 
 ## Enable author biographies
 
@@ -188,9 +190,18 @@ It follows a matching credit from a verified edition to its profile and returns
 the name, biography and edition evidence. The backend validates the evidence,
 takes the source URL from the observed navigation and records plain text.
 Multiple distinct profiles for the same name produce an ambiguous result.
-The worker continues to apply the existing refresh and fallback policies.
+The package declares its credit selectors and URL identity patterns in
+`authorEvidence`. The engine still requires observed evidence. The optional
+`authorRefresh` settings define source priority, fallback and when a
+biography can replace an existing one.
 Goodreads fills a missing biography after the other sources have been tried.
 Wook and Bertrand can also supply a photo URL from an approved resource origin.
+
+## Compatibility with existing data
+
+Existing provider and edition IDs are preserved. The backend still recognizes
+historical Wook author credits when repairing saved catalogue records and can
+import previously captured Wook product HTML. These paths read local data.
 
 ## Update or roll back on the Raspberry Pi
 
@@ -209,7 +220,7 @@ Each enabled provider directory contains `manifest.json` and `extract.js`.
 The manifest declares `id`, `contractVersion`, `entry`, `operations`,
 `navigationOrigins` and `resourceOrigins`. Version 1 supports the browser
 capabilities described under [Use the package registry](#use-the-package-registry)
-and the author profile capability through the Open Library connector.
+and API packages can also implement `authorProfile`.
 Invalid enabled manifests prevent startup so configuration errors can be
 corrected before serving traffic.
 

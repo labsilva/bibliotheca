@@ -302,28 +302,23 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         var expected = AuthorBiographyResult.Normalize(name);
         if (expected.Length == 0 || !ExtractorDefinition.Allows(profile, manifest.NavigationOrigins)) return false;
 
-        var selector = manifest.Id switch
-        {
-            "wook" => "a[href*='/autor/'], table caption :is(.authors,.author) a[href^='#author-']",
-            "goodreads" => ":is(.ContributorLinksList,.BookPageMetadataSection__contributor) a[href*='/author/show/']",
-            "bertrand" => "a[href*='/autor/']",
-            _ => "a[href]"
-        };
-        var links = await page.Locator(selector).EvaluateAllAsync<string[][]>("""
-            elements => elements.slice(0, 512).map(element => [
+        var policy = manifest.AuthorEvidence;
+        var links = await page.Locator(policy?.LinkSelector ?? "a[href]").EvaluateAllAsync<string[][]>("""
+            (elements, nameSelector) => elements.slice(0, 512).map(element => [
                 element.getAttribute('href') || '',
-                (element.querySelector('.ContributorLink__name')?.textContent ?? element.textContent ?? '').trim().slice(0, 512)
+                ((nameSelector ? element.querySelector(nameSelector)?.textContent : null) ??
+                    element.textContent ?? '').trim().slice(0, 512)
             ])
-            """);
-        if (manifest.Id == "wook")
+            """, policy?.NameSelector);
+        if (policy?.CreditFragmentPrefix is { } prefix)
         {
-            var profileId = profile.AbsolutePath.Split('/', StringSplitOptions.RemoveEmptyEntries).ElementAtOrDefault(2);
-            var credited = links.Any(link => link[0] == "#author-" + profileId &&
+            var profileId = AuthorBiographyResult.ProfileKey(policy, profile);
+            var credited = profileId is not null && links.Any(link => link[0] == prefix + profileId &&
                 AuthorBiographyResult.Normalize(link[1]) == expected);
             if (!credited) return false;
             links = links.Select(link => new[] { link[0], name }).ToArray();
         }
-        if (manifest.Id == "bertrand")
+        if (policy?.ReadJsonLd == true)
         {
             var blocks = await page.Locator("script[type='application/ld+json']")
                 .EvaluateAllAsync<string[]>("elements => elements.slice(0, 16).map(element => element.textContent.slice(0, 32768))");
@@ -331,7 +326,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         }
         if (!links.Any(link => AuthorBiographyResult.Normalize(link[1]) == expected &&
             Uri.TryCreate(edition, link[0], out var actual) &&
-            AuthorBiographyResult.SameProfile(manifest.Id, profile, actual))) return false;
+            AuthorBiographyResult.SameProfile(policy, profile, actual))) return false;
         AuthorEvidence.TryAdd((edition, profile, expected), 0);
         return true;
     }

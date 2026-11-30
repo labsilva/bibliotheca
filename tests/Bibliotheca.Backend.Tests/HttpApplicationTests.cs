@@ -566,7 +566,9 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             await File.WriteAllTextAsync(Path.Combine(package.FullName, "manifest.json"), """
                 {"id":"googlebooks","contractVersion":1,"entry":"extract.js","operations":["editionSearch","editionResolve"],
                  "navigationOrigins":[],"resourceOrigins":["https://www.googleapis.com"],
-                 "api":{"providerId":"googleBooks","name":"Google Books","requiresCredential":true}}
+                 "api":{"providerId":"googleBooks","name":"Google Books","requiresCredential":true,
+                  "credential":{"secretName":"FixtureCatalogueKey","origin":"https://www.googleapis.com",
+                                "mode":"query","parameter":"key","pathPrefix":"/books/v1/volumes"}}}
                 """);
             await File.WriteAllTextAsync(Path.Combine(package.FullName, "extract.js"), """
                 async function extract(host, operation, input) {
@@ -578,11 +580,8 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Extractors:Directory"] = directory.FullName,
-                ["Extractors:Providers:googlebooks:Enabled"] = "true",
-                ["Extractors:Providers:googlebooks:ResourceOrigins:0"] = "https://www.googleapis.com",
-                ["Extractors:Providers:googlebooks:Credential:Origin"] = "https://www.googleapis.com",
-                ["Extractors:Providers:googlebooks:Credential:Mode"] = "query",
-                ["Extractors:Providers:googlebooks:Credential:Parameter"] = "key"
+                ["ExternalEditionSecrets:GoogleBooks"] = "wrong-implicit-key",
+                ["ExternalEditionSecrets:FixtureCatalogueKey"] = "fixture-key"
             }).Build();
             var collection = new ServiceCollection().AddLogging().AddExtractors(configuration, directory.FullName);
             collection.AddHttpClient("googleBooks")
@@ -592,10 +591,16 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var extractor = Assert.Single(provider.GetServices<IExternalEditionProvider>());
             Assert.Equal("googleBooks", extractor.Id);
             Assert.True(extractor.RequiresCredential);
-            Assert.Empty(await extractor.SearchAsync("Matilda", "Roald Dahl", 5, "fixture-key", default));
+            var policy = Bibliotheca.Backend.Options.EditionProviderPolicy.Resolve(extractor, null, configuration);
+            Assert.Equal("active", policy.State);
+            Assert.Empty(await extractor.SearchAsync("Matilda", "Roald Dahl", 5, policy.Credential, default));
             var resolved = await Assert.IsAssignableFrom<IExternalEditionResolver>(extractor)
-                .GetEditionAsync("volume_1", "fixture-key", default);
+                .GetEditionAsync("volume_1", policy.Credential, default);
             Assert.Equal("volume_1", resolved?.ExternalId);
+            configuration["ExternalEditionSecrets:FixtureCatalogueKey"] = null;
+            policy = Bibliotheca.Backend.Options.EditionProviderPolicy.Resolve(extractor, null, configuration);
+            Assert.Equal("requiresConfiguration", policy.State);
+            Assert.Null(policy.Credential);
         }
         finally { directory.Delete(recursive: true); }
     }

@@ -5,6 +5,7 @@ public interface IExternalEditionProvider
     string Id { get; }
     string Name { get; }
     bool RequiresCredential => false;
+    string? CredentialSecretName => null;
     bool HasCredentialBinding => true;
     bool EnabledByManifest => false;
     bool SupportsSearch => true;

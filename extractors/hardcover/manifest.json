@@ -18,7 +18,8 @@
     "credential": {
       "origin": "https://api.hardcover.app",
       "mode": "bearer",
-      "pathPrefix": "/v1/graphql"
+      "pathPrefix": "/v1/graphql",
+      "secretName": "Hardcover"
     }
   }
 }

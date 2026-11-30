@@ -19,8 +19,8 @@ for path in sorted(packages.glob("*/manifest.json")):
         raise ValueError(f"Invalid package layout: {path}")
     api = manifest.get("api", {})
     credential = api.get("credential")
-    if api.get("requiresCredential") and credential is None:
-        raise ValueError(f"Missing credential binding for {package}")
+    if api.get("requiresCredential") and (not credential or not credential.get("secretName")):
+        raise ValueError(f"Missing credential binding or secret name for {package}")
     if credential and credential["origin"] not in manifest["resourceOrigins"]:
         raise ValueError(f"Credential origin is undeclared for {package}")
     installed.add(package)

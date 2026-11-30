@@ -17,6 +17,7 @@ internal sealed class ApiEditionExtractor(ExtractorDefinition definition, ApiExt
     public int DefaultPriority => definition.Priority;
     public int DefaultTimeoutSeconds => definition.Manifest.EditionSearchTimeoutSeconds;
     public int DefaultResultLimit => definition.Manifest.EditionSearchResultLimit;
+    public string? CredentialSecretName => definition.Credential?.SecretName;
     public bool HasCredentialBinding => !RequiresCredential || definition.Credential is not null;
 
     public async Task<IReadOnlyList<ExternalEdition>> SearchAsync(string title, string? author, int limit,
@@ -131,8 +132,7 @@ internal sealed class ApiAuthorProfileExtractor(IEnumerable<ExtractorDefinition>
     private string? Credential(ExtractorDefinition definition)
     {
         var key = EditionProviderPolicy.CredentialKey(configuration, definition.Manifest.Api!.ProviderId);
-        return EditionProviderPolicy.ReadCredential(configuration, definition.Manifest.Api.ProviderId,
-            definition.Manifest.Api.RequiresCredential, key);
+        return EditionProviderPolicy.ReadCredential(configuration, definition.Credential?.SecretName, key);
     }
 
     private static AuthorProfile Validate(AuthorProfile profile, ExtractorDefinition definition)

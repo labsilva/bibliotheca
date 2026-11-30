@@ -35,7 +35,7 @@ internal sealed record EditionProviderPolicy(bool Enabled, int Priority, int Tim
             .Get<ExternalEditionProviderOptions>();
         var enabled = policy?.Enabled ?? restrictions?.Enabled ?? provider.EnabledByManifest;
         var key = policy?.CredentialKey ?? restrictions?.CredentialKey;
-        var credential = ReadCredential(configuration, provider.Id, provider.RequiresCredential, key);
+        var credential = ReadCredential(configuration, provider.CredentialSecretName, key);
         var state = !enabled ? "disabled" :
             !provider.HasCredentialBinding ||
             (provider.RequiresCredential || !string.IsNullOrWhiteSpace(key)) && string.IsNullOrWhiteSpace(credential)
@@ -53,7 +53,7 @@ internal sealed record EditionProviderPolicy(bool Enabled, int Priority, int Tim
         configuration[$"Extractors:Providers:{id}:EditionSearch:CredentialKey"] ??
         configuration[$"ExternalEditionSearch:Providers:{id}:CredentialKey"];
 
-    internal static string? ReadCredential(IConfiguration configuration, string id, bool required, string? key) =>
+    internal static string? ReadCredential(IConfiguration configuration, string? secretName, string? key) =>
         !string.IsNullOrWhiteSpace(key) ? configuration[key] :
-        required ? configuration[$"ExternalEditionSecrets:{id}"] : null;
+        secretName is not null ? configuration[$"ExternalEditionSecrets:{secretName}"] : null;
 }

@@ -10,7 +10,8 @@ namespace Bibliotheca.Backend.Extractors;
 internal sealed record ApiExtractorSettings(string ProviderId, string Name, int MinimumIntervalMs = 0,
     int? ContactIntervalMs = null, bool RequiresCredential = false, string? AuthorKeyPattern = null,
     ApiCredentialSettings? Credential = null);
-internal sealed record ApiCredentialSettings(string Origin, string Mode, string? Parameter = null, string? PathPrefix = null);
+internal sealed record ApiCredentialSettings(string Origin, string Mode, string? Parameter = null,
+    string? PathPrefix = null, string? SecretName = null);
 internal sealed record ApiRequestOptions(string? Method = null, JsonElement? Body = null, int? TimeoutMs = null);
 
 internal sealed class ApiExtractorRuntime(IHttpClientFactory clients, IConfiguration configuration, ILogger<ApiExtractorRuntime> logger,

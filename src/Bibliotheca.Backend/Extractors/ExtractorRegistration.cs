@@ -99,7 +99,7 @@ internal static class ExtractorRegistration
                 ? EditionProviderPolicy.Resolve(adapter, overrides, configuration).State : null;
             var credentialMissing = manifest.Api?.RequiresCredential == true &&
                 (definition.Credential is null || string.IsNullOrWhiteSpace(EditionProviderPolicy.ReadCredential(
-                    configuration, providerId, true, EditionProviderPolicy.CredentialKey(configuration, providerId))));
+                    configuration, definition.Credential.SecretName, EditionProviderPolicy.CredentialKey(configuration, providerId))));
             var operations = manifest.Operations.Select(operation =>
             {
                 var state = operation is "editionSearch" or "editionResolve" ? editionState :

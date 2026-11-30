@@ -144,7 +144,7 @@ The backend discovers installed packages at startup and logs their capabilities
 and configuration readiness. The same package can provide ISBN metadata,
 covers, edition search and author enrichment. Open Library and Wook search are
 available with the bundled manifests. Google Books and Hardcover become
-available when the backend receives their respective server-side secrets.
+available when the deployment supplies the secrets named in their manifests.
 
 ```dotenv
 ExternalEditionSecrets__GoogleBooks=<key supplied by deployment>

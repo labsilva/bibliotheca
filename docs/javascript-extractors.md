@@ -42,12 +42,14 @@ overrides.
 ## Configure authenticated API packages
 
 An authenticated package declares `api.requiresCredential` and its scoped
-`api.credential` binding. Supply the secret under
-`ExternalEditionSecrets:<providerId>`. Google Books uses
-`ExternalEditionSecrets__GoogleBooks` and Hardcover uses
-`ExternalEditionSecrets__Hardcover`. Keep secret values in server-side
-configuration. The host applies the key or bearer token within the manifest's
-HTTPS origin and path scope.
+`api.credential` binding. The binding includes `secretName`, which identifies
+the value under `ExternalEditionSecrets:<secretName>`. The name is independent
+of the package ID. For example, the Google Books manifest declares
+`"secretName": "GoogleBooks"` and the operator supplies
+`ExternalEditionSecrets__GoogleBooks`. The operator can rotate the value
+independently of the manifest and script. The host injects the key or bearer
+token only within the manifest's HTTPS origin and path scope. Existing explicit
+`CredentialKey` mappings remain supported as deployment overrides.
 
 The optional Open Library contact email is
 `Extractors__Providers__openlibrary__EditionSearch__ContactEmail`.

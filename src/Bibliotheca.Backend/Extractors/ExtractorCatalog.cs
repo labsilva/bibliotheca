@@ -103,8 +103,9 @@ internal static class ExtractorCatalog
             }
             var declaredCredential = manifest.Api?.Credential;
             if (declaredCredential is not null &&
-                (declaredCredential.PathPrefix is null || manifest.Api?.RequiresCredential != true))
-                throw new InvalidDataException($"Extractor '{id}' must declare a credential requirement and path scope.");
+                (declaredCredential.PathPrefix is null || manifest.Api?.RequiresCredential != true ||
+                 declaredCredential.SecretName is { } secretName && !Regex.IsMatch(secretName, @"\A[A-Za-z][A-Za-z0-9-]{0,63}\z")))
+                throw new InvalidDataException($"Extractor '{id}' must declare a credential requirement and path scope, with a valid secret name if provided.");
             var credential = declaredCredential ?? provider.GetSection("Credential").Get<ApiCredentialSettings>();
             if (credential is not null && (manifest.Api is null ||
                 !manifest.ResourceOrigins.Contains(credential.Origin, StringComparer.Ordinal) ||

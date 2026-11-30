@@ -18,7 +18,8 @@
       "origin": "https://www.googleapis.com",
       "mode": "query",
       "parameter": "key",
-      "pathPrefix": "/books/v1/volumes"
+      "pathPrefix": "/books/v1/volumes",
+      "secretName": "GoogleBooks"
     }
   }
 }

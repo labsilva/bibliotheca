@@ -69,8 +69,9 @@ public class ExtractorArchitectureTests
     [InlineData(null, 15)]
     [InlineData("30", 30)]
     [InlineData("60", 60)]
-    [InlineData("61", null)]
-    public void BrowserTimeoutKeepsItsDefaultAndAcceptsUpToOneMinute(string? value, int? expected)
+    [InlineData("120", 120)]
+    [InlineData("121", null)]
+    public void BrowserTimeoutKeepsItsDefaultAndAcceptsUpToTwoMinutes(string? value, int? expected)
     {
         var settings = new Dictionary<string, string?>();
         if (value is not null) settings["BrowserTimeoutSeconds"] = value;

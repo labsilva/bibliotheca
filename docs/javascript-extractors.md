@@ -338,7 +338,7 @@ under `Extractors:Limits` using settings such as
 | `ResponseBytes` per non-image response | 2,097,152 |
 | `CoverBytes` per image response | 5,242,880 |
 | `ApiTimeoutSeconds` | 60 |
-| `BrowserTimeoutSeconds` | 15 seconds, maximum 60 seconds |
+| `BrowserTimeoutSeconds` | 15 seconds, maximum 120 seconds |
 
 The per-package request interval defaults to 25 ms. Set
 `Extractors__Limits__MinimumRequestIntervalMs` between 25 and 60,000 ms

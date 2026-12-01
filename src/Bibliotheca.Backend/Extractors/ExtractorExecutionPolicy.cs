@@ -28,7 +28,7 @@ internal sealed class ExtractorExecutionPolicy : IDisposable
         ResponseBytes = Read("ResponseBytes", 2 * 1024 * 1024);
         CoverBytes = Read("CoverBytes", 5 * 1024 * 1024);
         ApiTimeout = TimeSpan.FromSeconds(Read("ApiTimeoutSeconds", 60));
-        BrowserTimeout = TimeSpan.FromSeconds(Read("BrowserTimeoutSeconds", 60, defaultValue: 15));
+        BrowserTimeout = TimeSpan.FromSeconds(Read("BrowserTimeoutSeconds", 120, defaultValue: 15));
         minimumInterval = limits.GetValue("MinimumRequestIntervalMs", 25);
         if (minimumInterval is < 25 or > 60_000)
             throw new InvalidDataException("MinimumRequestIntervalMs must be between 25 and 60000.");

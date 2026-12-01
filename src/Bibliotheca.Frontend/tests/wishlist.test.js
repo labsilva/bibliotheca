@@ -44,12 +44,15 @@ it('adds catalogue and external books to the selected shelf and keeps them on th
   ] })
   api.post.mockResolvedValueOnce({ status: 202 })
   const wrapper = mount(Wishlist, { global: { stubs: ['RouterLink', 'font-awesome-icon'] } })
+  const dialog = wrapper.get('dialog')
+  dialog.element.showModal = vi.fn()
+  dialog.element.close = () => dialog.element.dispatchEvent(new Event('close'))
   await flushPromises()
 
   for (const row of wrapper.findAll('.items li')) {
-    await row.get('button').trigger('click')
-    await row.get('select').setValue('7')
-    await row.get('form').trigger('submit')
+    await row.get('.collection-button').trigger('click')
+    await dialog.get('select').setValue('7')
+    await dialog.get('form').trigger('submit')
     await flushPromises()
   }
 

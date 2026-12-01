@@ -443,7 +443,14 @@ test('the mobile wishlist lets a reader choose a shelf and remove the saved edit
     providerId: 'fixture', externalId: 'edition-2', sourceUrl: 'https://example.invalid/edition-2',
   }
   let saved = true
-  await page.route('**/api/wishlist', route => route.fulfill({ json: saved ? [item] : [] }))
+  await page.route('**/api/wishlist', route => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({ providerId: 'fixture', externalId: 'edition-2' })
+      saved = true
+      return route.fulfill({ json: item })
+    }
+    return route.fulfill({ json: saved ? [item] : [] })
+  })
   await page.route('**/api/wishlist/21', route => {
     expect(route.request().method()).toBe('DELETE')
     saved = false
@@ -462,10 +469,22 @@ test('the mobile wishlist lets a reader choose a shelf and remove the saved edit
   await page.goto('/wishlist')
   await expect(page.getByRole('link', { name: 'Wishlist edition' })).toHaveAttribute('href', item.sourceUrl)
   await page.getByRole('button', { name: 'Add to collection' }).click()
-  await page.getByLabel('Destination shelf').selectOption('7')
-  await page.getByRole('button', { name: 'Confirm' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add to collection' })
+  await expect(dialog).toBeVisible()
+  expect((await dialog.boundingBox()).y).toBeGreaterThan(400)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Add to collection' })).toBeFocused()
+  await page.getByRole('button', { name: 'Add to collection' }).click()
+  await dialog.getByLabel('Destination shelf').selectOption('7')
+  await dialog.getByRole('button', { name: 'Add to collection' }).click()
   await expect(page.getByText('Queued for import into your collection.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Wishlist edition' })).toBeVisible()
-  await page.getByRole('button', { name: 'Remove', exact: true }).click()
+  await page.getByRole('button', { name: 'Remove Wishlist edition from wishlist' }).click()
   await expect(page.getByText(/Your wishlist is empty/)).toBeVisible()
+  const undo = page.getByRole('button', { name: 'Undo' })
+  await expect(undo).toBeFocused()
+  await undo.click()
+  await expect(page.getByRole('link', { name: 'Wishlist edition' })).toBeVisible()
+  await expect(page.getByRole('status')).toContainText('Restored to your wishlist.')
 })

@@ -299,6 +299,10 @@ logger to Debug to see evaluation timing and policy decisions, or Trace to
 include host operation names and response lengths. The logs omit page
 contents and credentials.
 
+For a search form that navigates the main frame, use `host.fill(selector, value)`
+and `host.submit(selector)`. Submission presses Enter and waits for the
+destination document under the same navigation policy as `host.goto`.
+
 Browser packages may call `await host.report?.(code)` before returning no
 result. Supported codes are `page_unavailable`, `no_candidates`,
 `edition_not_verified`, `metadata_missing`, `title_missing`, and

@@ -457,7 +457,8 @@ public class JavaScriptExtractorTests
     public async Task GoodreadsReadsMetadataAfterOpeningEditionDetails()
     {
         const string origin = "https://www.goodreads.com";
-        const string search = origin + "/search?query=" + Isbn;
+        const string home = origin + "/";
+        const string search = origin + "/search?utf8=%E2%9C%93&q=" + Isbn;
         const string byIsbn = origin + "/book/isbn/" + Isbn;
         const string product = origin + "/book/show/123.Example";
         const string wrong = origin + "/book/show/456.Other_Edition";
@@ -502,6 +503,12 @@ public class JavaScriptExtractorTests
             requests.Enqueue(url);
             return url switch
             {
+                home => Html("""
+                    <form id="headerSearchForm" action="/search" method="get">
+                      <input type="hidden" name="utf8" value="✓">
+                      <input id="sitesearch_field" name="q">
+                    </form>
+                    """),
                 byIsbn when schemaOnly => new HttpResponseMessage(HttpStatusCode.Redirect)
                     { Headers = { Location = new Uri(product) } },
                 byIsbn => new HttpResponseMessage(HttpStatusCode.Accepted) { Content = new StringContent("") },
@@ -540,7 +547,7 @@ public class JavaScriptExtractorTests
         Assert.Equal(new DateTime(1988, 1, 16), actual.PublishedOn);
         Assert.Equal("Synopsis", actual.Metadata[FetchedBook.FetchedBookMetadataSynopsis]);
         Assert.Equal("English", actual.Metadata[FetchedBook.FetchedBookMetadataLanguage]);
-        Assert.Equal([search, wrong, product], requests.Where(url => url != coverUrl).ToArray());
+        Assert.Equal([home, search, wrong, product], requests.Where(url => url != coverUrl).ToArray());
         var cover = await fetcher.FetchCoverAsync(Isbn, default);
         Assert.True(cover.Success);
         Assert.Equal(bytes, cover.Image);

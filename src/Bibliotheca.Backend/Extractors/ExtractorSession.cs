@@ -10,6 +10,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     internal const string HostBindings = """
         report: async code => parse(await call("report", code, "")),
         goto: async url => parse(await call("goto", url, "")),
+        submit: async selector => parse(await call("submit", selector, "")),
         fill: async (selector, value) => parse(await call("fill", selector, value)),
         click: async selector => parse(await call("click", selector, "")),
         waitForSelector: async selector => parse(await call("waitForSelector", selector, "")),
@@ -182,6 +183,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         if (!request.IsNavigationRequest || request.Frame != page.MainFrame ||
             !Uri.TryCreate(response.Url, UriKind.Absolute, out var url) || !AllowsNavigation(url)) return;
 
+        navigationStatus = response.Status;
         ObserveStatus(response.Status);
         if (response.Ok && response.Headers.TryGetValue("content-type", out var contentType) &&
             contentType.Split(';', 2)[0].Trim().ToLowerInvariant() is "text/html" or "application/xhtml+xml")
@@ -250,6 +252,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
                 await route.FulfillAsync(new() { Status = 200, ContentType = "text/html", Body = "<!doctype html>" });
                 return;
             }
+            if (mainNavigation) navigationStatus = response.Status;
             if ((mainNavigation || downloadingCover) && response.Status >= 400 && response.Status is not (404 or 410))
                 RequestFailure = new HttpRequestException("Extractor upstream request failed.", null,
                     (System.Net.HttpStatusCode)response.Status);
@@ -365,6 +368,15 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
             case "fill" when Source is not null:
                 await page.Locator(input).FillAsync(argument);
                 return "true";
+
+            case "submit" when Source is not null:
+                var previousUrl = page.Url;
+                var navigation = page.WaitForURLAsync(url => url != previousUrl, new()
+                {
+                    WaitUntil = WaitUntilState.DOMContentLoaded
+                });
+                await Task.WhenAll(navigation, page.Locator(input).PressAsync("Enter"));
+                return navigationStatus is 404 or 410 ? "null" : JsonSerializer.Serialize(Source?.AbsoluteUri);
 
             case "click" when Source is not null:
                 await page.Locator(input).ClickAsync();

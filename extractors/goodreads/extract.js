@@ -74,8 +74,17 @@ async function matchingIsbn(host, isbn) {
     return !values.length && Boolean(await bookSchema(host, isbn));
 }
 
+async function searchFromHomepage(host, isbn) {
+    // Older runtimes can still load this package using the direct search URL.
+    if (!host.submit) return host.goto(origin + "/search?query=" + isbn);
+    const field = "#sitesearch_field";
+    if (!await host.goto(origin + "/") || !(await host.attribute(field, "id")).length) return null;
+    await host.fill(field, isbn);
+    return host.submit(field);
+}
+
 async function findBook(host, isbn) {
-    const search = await host.goto(origin + "/search?query=" + isbn);
+    const search = await searchFromHomepage(host, isbn);
     if (bookAddress(search) && await matchingIsbn(host, isbn)) return { editionUrl: search, isbn };
 
     let candidates = [];

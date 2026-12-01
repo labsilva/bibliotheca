@@ -51,8 +51,8 @@ export function getAuthors({ list, page = 1, size = 12 }) {
 
 export function getAuthorById() {
   const { detail: author, ...state } = useCatalogueDetail(id => `/api/authors/${id}`, {
-    mapDetail: ({ id, name, photoUrl, biography, biographySourceUrl }) =>
-      ({ id, name, photoUrl, biography, biographySourceUrl }),
+    mapDetail: ({ id, name, photoUrl, biography, biographySourceUrl, canManage }) =>
+      ({ id, name, photoUrl, biography, biographySourceUrl, canManage }),
   })
   return { author, ...state }
 }

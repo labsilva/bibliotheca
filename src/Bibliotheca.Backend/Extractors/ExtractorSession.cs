@@ -556,7 +556,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         return new() { Success = bytes.Length <= policy.CoverBytes, Url = actual.AbsoluteUri, MimeType = type, Image = bytes };
     }
 
-    private static bool IsCoverMediaType(string? value) =>
+    internal static bool IsCoverMediaType(string? value) =>
         value is "image/jpeg" or "image/png" or "image/webp" or "image/gif" or "image/avif" or "image/bmp" or "image/tiff";
 
     private Uri Resolve(string input)

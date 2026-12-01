@@ -1,6 +1,8 @@
 using Bibliotheca.Backend.Controllers;
 using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Fetchers;
+using Bibliotheca.Backend.Extractors;
+using System.Net;
 using Bibliotheca.Backend.Jobs;
 using Bibliotheca.Backend.Services;
 using Microsoft.AspNetCore.Mvc;
@@ -86,6 +88,13 @@ public class CatalogueRefreshTests
             services.AddScoped<FetchBookCoverService>();
             services.AddScoped<FetchBookMetadataService>();
             services.AddScoped<StoreFetchedBookService>();
+            services.AddScoped<ExternalEditionCover>();
+            services.AddSingleton(ExtractorExecutionPolicy.Default);
+            services.AddSingleton(new ExtractorDefinition(new("fixture", 1, "extract.js", ["editionResolve"],
+                ["https://example.invalid"], ["https://covers.example.invalid"]), "", 10));
+            services.AddHttpClient(ExternalEditionCover.ClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => new ReferenceCoverHandler());
+            services.AddSingleton<ICoverFetcher, IsbnCoverFetcher>();
             services.AddSingleton<IBookFetcher, FixtureFetcher>();
             services.AddSingleton<IAuthorProfileLookup>(NoAuthorPhotoLookup.Instance);
             services.AddSingleton<IExternalEditionSearch, ReferenceSearch>();
@@ -98,6 +107,7 @@ public class CatalogueRefreshTests
             var missing = new Book { Title = "No ISBN", Isbn = "", CreatedBy = "test", ModifiedBy = "test" };
             var mismatched = new Book { Title = "Different edition", Isbn = "9780140328738", CreatedBy = "test", ModifiedBy = "test" };
             var linked = new Book { Title = "Linked edition", Isbn = "", CreatedBy = "test", ModifiedBy = "test" };
+            linked.BookCover = new BookCover { Cover = [0], MimeType = "image/png" };
             db.AddRange(book, missing, mismatched, linked);
             db.BookEditionReferences.Add(new BookEditionReference { Book = linked, ProviderId = "fixture", ExternalId = "stable-edition" });
             var shelf = new Shelve { User = user, ShelveId = 1, ShelveName = "Personal shelf" };
@@ -120,8 +130,9 @@ public class CatalogueRefreshTests
             Assert.True(await restarted.ProcessNextAsync(default));
             Assert.False(await restarted.ProcessNextAsync(default));
             db.ChangeTracker.Clear();
-            var updated = await db.Books.SingleAsync(row => row.BookId == book.BookId);
+            var updated = await db.Books.Include(row => row.BookCover).SingleAsync(row => row.BookId == book.BookId);
             Assert.Equal("Updated title", updated.Title);
+            Assert.Equal(new byte[] { 1, 2, 3 }, updated.BookCover!.Cover);
             Assert.Equal("Keep subtitle", updated.Subtitle);
             Assert.Equal("Keep synopsis", updated.AdditionalData!["synopsis"].ToString());
             var preserved = await db.UsersBooks.SingleAsync();
@@ -132,7 +143,9 @@ public class CatalogueRefreshTests
             Assert.Equal(1, preserved.ShelveId);
             Assert.Equal(BookReadingStatus.Read, preserved.ReadingStatus);
             Assert.Equal(4, await db.Books.CountAsync());
-            Assert.Equal("Exact referenced edition", (await db.Books.SingleAsync(row => row.BookId == linked.BookId)).Title);
+            var linkedEdition = await db.Books.Include(row => row.BookCover).SingleAsync(row => row.BookId == linked.BookId);
+            Assert.Equal("Exact referenced edition", linkedEdition.Title);
+            Assert.Equal(new byte[] { 4, 5, 6 }, linkedEdition.BookCover!.Cover);
             var batch = await db.CatalogueRefreshes.SingleAsync();
             Assert.NotNull(batch.CompletedAtUtc);
             Assert.Null(batch.ActiveSlot);
@@ -183,13 +196,32 @@ public class CatalogueRefreshTests
     {
         ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() }
     };
+    private sealed class IsbnCoverFetcher : ICoverFetcher
+    {
+        public Task<FetchedCover> FetchCoverAsync(string isbn, CancellationToken cancellationToken) =>
+            Task.FromResult(new FetchedCover
+            {
+                Success = true, Image = [1, 2, 3], MimeType = "image/png", Url = "https://covers.example.invalid/isbn.png"
+            });
+    }
+    private sealed class ReferenceCoverHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal("https://covers.example.invalid/edition.png", request.RequestUri?.AbsoluteUri);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent([4, 5, 6]) { Headers = { ContentType = new("image/png") } }
+            });
+        }
+    }
     private sealed class ReferenceSearch : IExternalEditionSearch
     {
         public Task<ExternalEdition?> ResolveAsync(string providerId, string externalId, CancellationToken cancellationToken)
         {
             Assert.Equal("fixture", providerId);
             Assert.Equal("stable-edition", externalId);
-            return Task.FromResult<ExternalEdition?>(new(externalId, "Exact referenced edition"));
+            return Task.FromResult<ExternalEdition?>(new(externalId, "Exact referenced edition", CoverUrl: "https://covers.example.invalid/edition.png"));
         }
         public IReadOnlyList<ExternalProviderStatus> GetProviders() => [];
         public Task<ExternalEditionSearchResponse> SearchAsync(string title, string? author, CancellationToken cancellationToken)

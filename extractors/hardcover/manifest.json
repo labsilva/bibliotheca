@@ -10,6 +10,9 @@
   "resourceOrigins": [
     "https://api.hardcover.app"
   ],
+  "optionalResourceOrigins": [
+    "https://assets.hardcover.app"
+  ],
   "api": {
     "providerId": "hardcover",
     "name": "Hardcover",

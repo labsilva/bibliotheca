@@ -527,7 +527,7 @@ public class CatalogueTests
         return new StoreFetchedBookArgs
         {
             Book = book,
-            Cover = new FetchedCover { Image = [byte.Parse(pages)], MimeType = "image/png", Url = $"https://example.invalid/{pages}.png" },
+            Cover = new FetchedCover { Success = true, Image = [byte.Parse(pages)], MimeType = "image/png", Url = $"https://example.invalid/{pages}.png" },
         };
     }
 

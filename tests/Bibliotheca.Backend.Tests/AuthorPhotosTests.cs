@@ -6,6 +6,7 @@ using System.Text;
 using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Fetchers;
 using Bibliotheca.Backend.Models;
+using Bibliotheca.Backend.Jobs;
 using Bibliotheca.Backend.Services;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -197,6 +198,7 @@ public partial class HttpApplicationTests
                 }));
             builder.ConfigureTestServices(services =>
             {
+                services.Remove(services.Single(service => service.ImplementationType == typeof(AuthorRefreshWorker)));
                 services.RemoveAll<IAuthorPhotoLookup>();
                 services.AddSingleton<IAuthorPhotoLookup>(services =>
                     services.GetRequiredService<Bibliotheca.Backend.Extractors.ApiAuthorProfileExtractor>());

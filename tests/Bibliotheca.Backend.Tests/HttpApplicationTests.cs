@@ -1084,8 +1084,13 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
         }
     }
 
-    [Fact]
-    public async Task ImportWorkerResumesAnExternalEditionFromItsSnapshotAfterHostRestart()
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("https://img.wook.pt/selected.jpg", null, true)]
+    [InlineData("https://unapproved.example/selected.jpg", "9780140328721", true)]
+    [InlineData("https://img.wook.pt/redirect.jpg", null, false)]
+    public async Task ImportWorkerResumesAnExternalEditionFromItsSnapshotAfterHostRestart(
+        string? coverUrl, string? isbn, bool hasCover)
     {
         var directory = Directory.CreateTempSubdirectory("bibliotheca-external-restart-tests-");
         try
@@ -1093,9 +1098,9 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var interrupted = new BookImport
             {
                 Owner = "alice", Isbns = [], Total = 1, StartedAtUtc = DateTime.UtcNow,
-                EditionProviderId = "unavailable-provider", EditionExternalId = "edition-1",
+                EditionProviderId = "wook", EditionExternalId = "edition-1",
                 SelectedEdition = new ExternalEdition("edition-1", "Selected edition", "Selected author",
-                    Language: "por", Publisher: "Selected publisher", Year: 2020),
+                    Isbn: isbn, Language: "por", Publisher: "Selected publisher", Year: 2020, CoverUrl: coverUrl),
             };
             await using (var original = CreateFactory(directory))
             await using (var stoppedWorker = original.WithWebHostBuilder(builder =>
@@ -1108,7 +1113,10 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
                 await db.SaveChangesAsync();
             }
 
-            await using var restarted = CreateFactory(directory);
+            await using var baseFactory = CreateFactory(directory);
+            await using var restarted = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+                services.AddHttpClient(ExternalEditionCover.ClientName)
+                    .ConfigurePrimaryHttpMessageHandler(() => new SelectedCoverHandler())));
             using var reader = restarted.Services.CreateScope();
             var database = reader.ServiceProvider.GetRequiredService<BibliothecaDbContext>();
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -1124,10 +1132,20 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
                     Assert.Equal(interrupted.EditionProviderId, reference.ProviderId);
                     Assert.Equal(interrupted.EditionExternalId, reference.ExternalId);
                     Assert.Equal(reference.BookId, status.ResultBookId);
-                    Assert.Equal("", reference.Book.Isbn);
+                    Assert.Equal(isbn ?? "", reference.Book.Isbn);
                     Assert.Equal("Selected edition", reference.Book.Title);
+                    Assert.Equal("Selected author", (await database.AuthorRefreshItems.AsNoTracking().SingleAsync(deadline.Token)).AuthorName);
                     Assert.Equal("Selected publisher", reference.Book.Publisher!.Name);
                     Assert.Equal(2020, reference.Book.PublishedOn?.Year);
+                    using var client = CreateClient(restarted);
+                    using var response = await client.GetAsync($"/api/books/{reference.BookId}/cover", deadline.Token);
+                    Assert.Equal(hasCover ? HttpStatusCode.OK : HttpStatusCode.NotFound, response.StatusCode);
+                    if (hasCover)
+                    {
+                        Assert.Equal("image/png", response.Content.Headers.ContentType?.MediaType);
+                        Assert.Equal(isbn is null ? new byte[] { 4, 5, 6 } : new byte[] { 1, 2, 3 },
+                            await response.Content.ReadAsByteArrayAsync(deadline.Token));
+                    }
                     break;
                 }
                 await Task.Delay(100, deadline.Token);
@@ -1137,6 +1155,23 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    private sealed class SelectedCoverHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(request.RequestUri!.AbsoluteUri switch
+            {
+                "https://img.wook.pt/selected.jpg" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([4, 5, 6]) { Headers = { ContentType = new("image/png") } }
+                },
+                "https://img.wook.pt/redirect.jpg" => new HttpResponseMessage(HttpStatusCode.Redirect)
+                {
+                    Headers = { Location = new Uri("https://unapproved.example/selected.jpg") }
+                },
+                _ => throw new InvalidOperationException("Unexpected cover request.")
+            });
     }
 
     [Fact]

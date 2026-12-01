@@ -462,7 +462,7 @@ public class JavaScriptExtractorTests
         const string byIsbn = origin + "/book/isbn/" + Isbn;
         const string product = origin + "/book/show/123.Example";
         const string wrong = origin + "/book/show/456.Other_Edition";
-        const string coverUrl = "https://i.gr-assets.com/fixture.png";
+        const string coverUrl = "https://dryofg8nmyqjw.cloudfront.net/fixture.png";
         var bytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
         const string structured = """
             <script id="__NEXT_DATA__" type="application/json">
@@ -492,8 +492,12 @@ public class JavaScriptExtractorTests
             <div class="BookPageMetadataSection__description">Synopsis</div>
             """;
         var options = Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions());
-        var script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "provider-fixtures", "goodreads", "extract.js"));
-        var definition = new ExtractorDefinition(new("goodreads", 1, "extract.js", ["metadata", "cover"], [origin], [origin, "https://i.gr-assets.com"]), script, 10);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Directory"] = Path.Combine(AppContext.BaseDirectory, "provider-fixtures"),
+        }).Build();
+        var definition = Assert.Single(ExtractorCatalog.Load(configuration, AppContext.BaseDirectory),
+            item => item.Manifest.Id == "goodreads");
         var correctEdition = true;
         var schemaOnly = false;
         var requests = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -528,7 +532,7 @@ public class JavaScriptExtractorTests
                 },
                 product => Html(description + structured + """
                     <button aria-label="Book details and editions">Details</button>
-                    <div class="BookCover"><img src="https://i.gr-assets.com/fixture.png"></div>
+                    <div class="BookCover"><img src="https://dryofg8nmyqjw.cloudfront.net/fixture.png"></div>
                     <script>
                     document.querySelector('button').addEventListener('click', () => {
                       document.body.insertAdjacentHTML('beforeend',

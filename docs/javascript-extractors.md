@@ -92,6 +92,8 @@ Goodreads verifies an edition's ISBN before returning book metadata, its cover
 or evidence for an author lookup. Book details can come from the edition panel
 or an ISBN-matched structured book record. Author profiles can return a
 biography and portrait after the writer's credit is verified on that edition.
+If you override Goodreads resource origins, include
+`https://dryofg8nmyqjw.cloudfront.net` to allow covers served by that CDN.
 
 For a custom installation, copy the complete `extractors/goodreads` package
 and restart the API. To roll back, restore the previous package and restart.

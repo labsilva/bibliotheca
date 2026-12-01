@@ -54,6 +54,7 @@ public class Program
         builder.Logging.ClearProviders();
         builder.Logging.SetMinimumLevel(Microsoft.Extensions.Logging.LogLevel.Trace);
         builder.Host.UseNLog();
+        Logging.BackendLogStore.Register(builder);
 
         // Add services to the container.
         builder.Services.AddControllersWithViews();

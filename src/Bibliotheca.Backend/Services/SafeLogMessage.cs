@@ -5,7 +5,7 @@ using NLog.LayoutRenderers;
 
 namespace Bibliotheca.Backend.Services;
 
-// All console targets use this renderer, including framework and HTTP client logs.
+// Console and private file logging share this renderer.
 [LayoutRenderer("safe-message")]
 public sealed partial class SafeLogMessage : LayoutRenderer
 {
@@ -53,15 +53,19 @@ public sealed partial class SafeLogMessage : LayoutRenderer
     };
 
     public static string Redact(string message) => Credentials().Replace(
-        HeaderValues().Replace(UrlQueries().Replace(message, "$1?[redacted]"), "$1[redacted]"), "$1[redacted]");
+        HeaderValues().Replace(UrlQueries().Replace(UrlUserInfo().Replace(message, "$1[redacted]@"), "$1?[redacted]"),
+            "$1[redacted]"), "$1[redacted]");
 
-    [GeneratedRegex(@"((?:authorization|cookie)[""']?\s*[:=]\s*)(?:""[^""\r\n]*""|'[^'\r\n]*'|[^\r\n]+)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"((?:authorization|cookie|set-cookie|x-api-key)[""']?\s*[:=]\s*)(?:""[^""\r\n]*""|'[^'\r\n]*'|[^\r\n]+)", RegexOptions.IgnoreCase)]
     private static partial Regex HeaderValues();
+
+    [GeneratedRegex(@"(https?://)[^/\s@""'<>]+@", RegexOptions.IgnoreCase)]
+    private static partial Regex UrlUserInfo();
 
     [GeneratedRegex(@"((?:https?://|/)[^\s?""<>]*)\?[^\s""<>]*", RegexOptions.IgnoreCase)]
     private static partial Regex UrlQueries();
 
-    [GeneratedRegex(@"((?:Bearer\s+)|(?:(?:access_token|refresh_token|id_token|code|code_verifier|client_secret|password|authorization|cookie)[""']?\s*[=:]\s*[""']?))[^\s,;""'<>]+", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"((?:Bearer\s+)|(?:(?:access_token|refresh_token|id_token|code|code_verifier|client_secret|password|token)[""']?\s*[=:]\s*))(?:""(?:\\.|[^""\\\r\n])*""|'(?:\\.|[^'\\\r\n])*'|[^\s,;""'<>]+)", RegexOptions.IgnoreCase)]
     private static partial Regex Credentials();
 
     [GeneratedRegex(@"\bnet::ERR_[A-Z0-9_]+\b", RegexOptions.CultureInvariant)]

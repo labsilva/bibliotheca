@@ -33,7 +33,7 @@ public static class PrivateStorageValidation
         }
     }
 
-    private static void RequirePrivate(string webRoot, string contentRoot, string path, string description)
+    internal static void RequirePrivate(string webRoot, string contentRoot, string path, string description)
     {
         if (string.IsNullOrWhiteSpace(path))
             throw new InvalidOperationException($"{description} must have an explicit private storage path.");

@@ -8,7 +8,7 @@
       <div class="settings-page__layout" :class="{ 'has-category': selectedCategory }">
         <nav ref="categoryLinks" class="settings-page__navigation" aria-label="Settings categories">
           <RouterLink
-            v-for="category in categories"
+            v-for="category in visibleCategories"
             :key="category.id"
             :to="{ path: route.path, query: { section: category.id } }"
             :aria-current="activeCategory === category.id ? 'page' : undefined"
@@ -113,6 +113,8 @@
             </SettingsSection>
           </template>
 
+          <BackendLogs v-else-if="activeCategory === 'logs' && canInvite" />
+
           <template v-else-if="activeCategory === 'users'">
             <UserDirectory />
             <SettingsSection v-if="canInvite" title="Invitations">
@@ -150,6 +152,7 @@ import ExternalProviderSettings from '@/components/settings/ExternalProviderSett
 import CatalogueRefreshSettings from '@/components/settings/CatalogueRefreshSettings.vue'
 import AuthorRefreshSettings from '@/components/settings/AuthorRefreshSettings.vue'
 import AuthorDuplicateSettings from '@/components/settings/AuthorDuplicateSettings.vue'
+import BackendLogs from '@/components/settings/BackendLogs.vue'
 import UserDirectory from '@/components/settings/UserDirectory.vue'
 
 const categories = [
@@ -159,10 +162,12 @@ const categories = [
   { id: 'cleanup', label: 'Data cleanup' },
   { id: 'backup', label: 'Backup & restore' },
   { id: 'users', label: 'Users' },
+  { id: 'logs', label: 'Logs' },
 ]
 
 const store = useSettingsStore()
 const canInvite = ref(false)
+const visibleCategories = computed(() => canInvite.value ? categories : categories.filter(category => category.id !== 'logs'))
 
 onMounted(async () => {
   store.initialize()
@@ -188,7 +193,7 @@ async function getNewInviteCode() {
 const route = useRoute()
 const selectedCategory = computed(() => {
   if (route.hash === '#isbn-imports' || route.hash === '#isbn-upload') return 'imports'
-  return categories.find(category => category.id === route.query.section)?.id
+  return visibleCategories.value.find(category => category.id === route.query.section)?.id
 })
 const activeCategory = computed(() => selectedCategory.value ?? 'library')
 const categoryHeading = ref(null)

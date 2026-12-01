@@ -565,6 +565,16 @@ public class JavaScriptExtractorTests
         Assert.Equal(new[] { "Jane Doe" }, fromSchema.Authors);
         Assert.Equal(new DateTime(1988, 1, 16), fromSchema.PublishedOn);
         Assert.False(fromSchema.Metadata.ContainsKey(FetchedBook.FetchedBookMetadataLanguage));
+
+        var invalidSelector = new ExtractorDefinition(definition.Manifest, """
+            async function extract(host, operation, isbn) {
+                await host.goto("https://www.goodreads.com/", "homepage");
+                await host.click("css=[");
+                return null;
+            }
+            """, 10);
+        await Assert.ThrowsAsync<PlaywrightException>(() =>
+            new JavaScriptExtractorFetcher(invalidSelector, runtime).FetchBookAsync(Isbn, default));
     }
 
     [ExtractorBrowserFact]

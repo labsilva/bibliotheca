@@ -80,6 +80,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     }
     public FetchedCover? Cover { get; private set; }
     public HttpRequestException? RequestFailure { get; private set; }
+    internal Exception? HostFailure { get; private set; }
     public Exception? NetworkFailure => Volatile.Read(ref networkFailure) ?? FatalNetworkFailure;
     public Exception? FatalNetworkFailure => Volatile.Read(ref fatalNetworkFailure);
     public System.Collections.Concurrent.ConcurrentDictionary<Uri, byte> Visited { get; } = new();
@@ -337,15 +338,21 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         var started = Stopwatch.GetTimestamp();
         if (stage is not null)
             logger?.LogInformation("Extractor {ExtractorId} {Operation} starting {Stage}", manifest.Id, operation, stage);
+        HostFailure = null;
         string result;
         try
         {
             result = await DispatchAsync(method, input, argument);
         }
-        catch
+        catch (Exception exception)
         {
+            HostFailure = exception;
             if (stage is not null)
                 LogStage(stage, navigationStage, started, token.IsCancellationRequested ? "cancelled" : "failed");
+            if (!token.IsCancellationRequested)
+                logger?.LogWarning("Extractor {ExtractorId} {Operation} host call {Method} ({Stage}) failed after {ElapsedMs} ms: {FailureType}",
+                    manifest.Id, operation, method, stage ?? method, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                    exception.GetType().Name);
             throw;
         }
         if (stage is not null)

@@ -118,6 +118,12 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
             {
                 throw new HttpRequestException(failure.Message, exception, failure.StatusCode);
             }
+            catch (Jint.Runtime.PromiseRejectedException) when (!token.IsCancellationRequested &&
+                session.HostFailure is (PlaywrightException or TimeoutException))
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(session.HostFailure!);
+                throw;
+            }
             if (session.FatalNetworkFailure is { } fatal)
                 throw fatal;
             if (session.NetworkFailure is { } networkFailure && (json is "null" or "[]" || operation == "cover" && session.Cover is null))

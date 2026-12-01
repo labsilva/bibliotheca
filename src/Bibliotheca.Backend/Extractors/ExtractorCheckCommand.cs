@@ -47,6 +47,7 @@ internal static class ExtractorCheckCommand
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = [] });
             builder.Logging.ClearProviders();
             builder.Logging.AddSimpleConsole();
+            builder.Logging.AddFilter<ConsoleLoggerProvider>(typeof(ExtractorRuntime).FullName, LogLevel.Information);
             builder.Services.Configure<ConsoleLoggerOptions>(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
             builder.Services.Configure<PlaywrightOptions>(builder.Configuration.GetSection(PlaywrightOptions.ConfigurationName));
             builder.Services.AddExtractors(builder.Configuration, builder.Environment.ContentRootPath);
@@ -72,6 +73,10 @@ internal static class ExtractorCheckCommand
         catch (InvalidDataException error)
         {
             return Finish("failed", ExtractorFailureReason.Classify(error), 1);
+        }
+        catch (Microsoft.Playwright.PlaywrightException)
+        {
+            return Finish("failed", "browser_operation_failed", 1);
         }
         catch (Jint.Runtime.MemoryLimitExceededException)
         {

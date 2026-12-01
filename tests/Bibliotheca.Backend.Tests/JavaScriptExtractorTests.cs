@@ -520,7 +520,8 @@ public class JavaScriptExtractorTests
                 search => Html("""<main><div id="search-results-region"><a href="/book/show/456.Other_Edition">Another edition</a><a href="/book/show/123.Example">Example</a></div></main>"""),
                 wrong => Html("""<div class="EditionDetails"><dl class="DescListItem"><dt>ISBN</dt><dd>9789895870714</dd></dl></div>"""),
                 product when schemaOnly => Html($$"""
-                    <button aria-label="Book details and editions">Details</button>
+                    <button aria-label="Book details and editions" disabled>Details</button>
+                    <div class="BookCover"><img src="{{coverUrl}}"></div>
                     <script type="application/ld+json">
                     {"@type":"Book","isbn":"{{Isbn}}","name":"Structured edition","author":{"name":"Jane Doe"},
                      "description":"Structured synopsis","numberOfPages":120,"datePublished":"1988-01-16"}
@@ -570,6 +571,9 @@ public class JavaScriptExtractorTests
         Assert.Equal(new[] { "Jane Doe" }, fromSchema.Authors);
         Assert.Equal(new DateTime(1988, 1, 16), fromSchema.PublishedOn);
         Assert.False(fromSchema.Metadata.ContainsKey(FetchedBook.FetchedBookMetadataLanguage));
+        var coverFromSchema = await fetcher.FetchCoverAsync(Isbn, default);
+        Assert.True(coverFromSchema.Success);
+        Assert.Equal(bytes, coverFromSchema.Image);
 
         var invalidSelector = new ExtractorDefinition(definition.Manifest, """
             async function extract(host, operation, isbn) {

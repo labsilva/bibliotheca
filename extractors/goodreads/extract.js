@@ -59,12 +59,16 @@ async function bookSchema(host, isbn) {
     }
 }
 
-async function matchingIsbn(host, isbn) {
-    if (!(await host.text(isbnLabels)).length && (await host.attribute(detailsButton, "aria-label")).length) {
-        await host.click(detailsButton, "edition-details");
-        await host.waitForSelector(isbnLabels, 2500);
+async function matchingIsbn(host, isbn, operation) {
+    let values = await host.text(isbnLabels);
+    if (!values.length && operation === "cover" && await bookSchema(host, isbn)) return true;
+    if (!values.length && (await host.attribute(detailsButton, "aria-label")).length) {
+        const clicked = await host.click(detailsButton, "edition-details");
+        if (clicked !== false) {
+            await host.waitForSelector(isbnLabels, 2500);
+            values = await host.text(isbnLabels);
+        }
     }
-    const values = await host.text(isbnLabels);
     for (const value of values) {
         const candidates = value.match(/\b(?:97[89](?:[-\s]*\d){10}|\d(?:[-\s]*\d){8}[-\s]*[\dX])\b/gi) ?? [];
         if (candidates.some(candidate => normalizedIsbn(candidate.replace(/\s/g, "")) === isbn)) return true;
@@ -83,9 +87,9 @@ async function searchFromHomepage(host, isbn) {
     return host.submit(field, "isbn-search");
 }
 
-async function findBook(host, isbn) {
+async function findBook(host, isbn, operation) {
     const search = await searchFromHomepage(host, isbn);
-    if (bookAddress(search) && await matchingIsbn(host, isbn)) return { editionUrl: search, isbn };
+    if (bookAddress(search) && await matchingIsbn(host, isbn, operation)) return { editionUrl: search, isbn };
 
     let candidates = [];
     if (search && !bookAddress(search)) {
@@ -93,13 +97,13 @@ async function findBook(host, isbn) {
         candidates = [...new Set(links.map(bookAddress).filter(Boolean))].slice(0, 5);
         for (const candidate of candidates) {
             const actual = await host.goto(candidate, "edition");
-            if (bookAddress(actual) && await matchingIsbn(host, isbn)) return { editionUrl: actual, isbn };
+            if (bookAddress(actual) && await matchingIsbn(host, isbn, operation)) return { editionUrl: actual, isbn };
         }
     }
 
     // The ISBN endpoint can resolve an edition even when search offers no usable links.
     const direct = await host.goto(origin + "/book/isbn/" + isbn, "isbn-fallback");
-    if (bookAddress(direct) && await matchingIsbn(host, isbn)) return { editionUrl: direct, isbn };
+    if (bookAddress(direct) && await matchingIsbn(host, isbn, operation)) return { editionUrl: direct, isbn };
     if (bookAddress(search) || candidates.length || bookAddress(direct)) return noMatch(host, "edition_not_verified");
     return noMatch(host, search ? "no_candidates" : "page_unavailable");
 }
@@ -110,7 +114,7 @@ async function readDetail(host, label) {
 
 async function extract(host, operation, input) {
     if (operation === "authorBiography") return await extractBiography(host, input);
-    const book = await findBook(host, input);
+    const book = await findBook(host, input, operation);
     if (!book) return null;
     const first = async selector => clean((await host.text(selector))[0]);
     const detail = label => readDetail(host, label);

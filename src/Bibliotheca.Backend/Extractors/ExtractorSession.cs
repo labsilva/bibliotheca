@@ -356,7 +356,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
             throw;
         }
         if (stage is not null)
-            LogStage(stage, navigationStage, started, result == "null" ? "no usable result" : "completed");
+            LogStage(stage, navigationStage, started, result is "null" or "false" ? "no usable result" : "completed");
         logger?.LogTrace("Extractor {ExtractorId} {Operation} host call {Method} returned {Length} characters",
             manifest.Id, operation, method, result.Length);
         return result;
@@ -424,8 +424,15 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
                 return navigationStatus is 404 or 410 ? "null" : JsonSerializer.Serialize(Source?.AbsoluteUri);
 
             case "click" when Source is not null:
-                await page.Locator(input).ClickAsync();
-                return "true";
+                try
+                {
+                    await page.Locator(input).ClickAsync(argument == "edition-details" ? new() { Timeout = 2500 } : null);
+                    return "true";
+                }
+                catch (TimeoutException) when (argument == "edition-details" && !token.IsCancellationRequested)
+                {
+                    return "false";
+                }
 
             case "waitForSelector":
                 if (argument.Length == 0)

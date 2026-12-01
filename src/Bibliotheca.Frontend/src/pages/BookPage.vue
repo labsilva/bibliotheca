@@ -11,6 +11,7 @@
       @comment="saveComments"
       @tag="saveTag"
       @refresh="refreshMetadata"
+      @upload-cover="uploadCover"
       @delete="onDelete"
     />
   </div>
@@ -28,7 +29,7 @@ const route = useRoute()
 const router = useRouter()
 const {
   book, loading, error, actionError, saving,
-  saveReadingStatus, saveShelf, saveRating, saveComments, saveTag, removeBook, refreshMetadata,
+  saveReadingStatus, saveShelf, saveRating, saveComments, saveTag, removeBook, refreshMetadata, uploadCover,
 } = useBookDetail(() => route.params.id)
 const confirmOpen = ref(false)
 

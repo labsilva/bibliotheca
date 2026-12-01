@@ -11,6 +11,7 @@ export async function getBookById(id, signal) {
   const coverVersion = data.book.modifiedOn ? '?v=' + encodeURIComponent(data.book.modifiedOn) : ''
   return {
     book: data.book,
+    canManage: data.canManage === true,
     coverUrl: getApiBase() + '/api/books/' + data.book.bookId + '/cover' + coverVersion,
     userBook: data.userBook ?? null,
     readingDate: data.readingDate ?? null,

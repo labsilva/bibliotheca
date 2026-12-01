@@ -90,7 +90,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     {
         if (client is null)
         {
-            page.Response += (_, response) => ObserveNativeResponse(response);
+            page.Response += (_, response) => ObserveNativeResponse(response, logDiagnostics: true);
             await AttachResponsePolicyAsync(page, cover: false);
             await context.RouteAsync("**/*", RouteNativeAsync);
             return;
@@ -176,7 +176,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         }
     }
 
-    private void ObserveNativeResponse(IResponse response)
+    private void ObserveNativeResponse(IResponse response, bool logDiagnostics = false)
     {
         if (coverRequest is { } image && Uri.TryCreate(response.Url, UriKind.Absolute, out var coverUrl) && coverUrl == image)
             ObserveStatus(response.Status);
@@ -187,6 +187,19 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
 
         navigationStatus = response.Status;
         ObserveStatus(response.Status);
+        if (logDiagnostics && response.Status == 202)
+        {
+            var wafAction = response.Headers.GetValueOrDefault("x-amzn-waf-action") switch
+            {
+                "challenge" => "challenge",
+                "captcha" => "captcha",
+                null => "absent",
+                _ => "other"
+            };
+            logger?.LogInformation(
+                "Extractor {ExtractorId} {Operation} received HTTP 202 from {Host} (x-amzn-waf-action: {WafAction})",
+                manifest.Id, operation, url.IdnHost, wafAction);
+        }
         if (response.Ok && response.Headers.TryGetValue("content-type", out var contentType) &&
             contentType.Split(';', 2)[0].Trim().ToLowerInvariant() is "text/html" or "application/xhtml+xml")
             nativeDocuments.TryAdd(url, 0);

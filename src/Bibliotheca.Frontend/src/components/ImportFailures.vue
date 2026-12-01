@@ -32,7 +32,10 @@ watch([open, page, () => props.entry.isbnFailureCount], async ([expanded, index]
       params: { page: index, size }, signal: request.signal,
     })
     if (request.signal.aborted) return
-    items.value = data.items
+    items.value = data.items.map(failure => {
+      const [summary, ...attempts] = (failure.reason ?? '').split('\n')
+      return { ...failure, summary, attempts }
+    })
     total.value = data.total
     for (const failure of data.items) corrections[key(failure)] ??= failure.isbn
   } catch {
@@ -72,7 +75,10 @@ onBeforeUnmount(() => lifecycle.abort())
       <label>ISBN {{ failure.isbn }}
         <input v-model="corrections[key(failure)]" autocomplete="off" required>
       </label>
-      <p>{{ failure.reason }}</p>
+      <p>{{ failure.summary }}</p>
+      <ul v-if="failure.attempts.length" aria-label="Extractor attempts">
+        <li v-for="(attempt, index) in failure.attempts" :key="index">{{ attempt }}</li>
+      </ul>
       <button :disabled="retrying" type="submit">Retry ISBN</button>
     </form>
     <div v-if="total > size">
@@ -91,7 +97,7 @@ onBeforeUnmount(() => lifecycle.abort())
 </template>
 
 <style scoped>
-form { margin-top: .75rem; }
+form { margin-top: .75rem; overflow-wrap: anywhere; }
 form input { display: block; width: min(100%, 18rem); }
 button { min-height: 44px; margin: 4px; }
 </style>

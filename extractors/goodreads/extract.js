@@ -1,3 +1,8 @@
+async function noMatch(host, reason) {
+    await host.report?.(reason);
+    return null;
+}
+
 function normalizedIsbn(value) {
     const isbn = String(value ?? "").replace(/[- ]/g, "").toUpperCase();
     if (/^97[89][0-9]{10}$/.test(isbn)) {
@@ -71,16 +76,23 @@ async function matchingIsbn(host, isbn) {
 
 async function findBook(host, isbn) {
     const search = await host.goto(origin + "/search?query=" + isbn);
-    if (!search) return null;
-    if (bookAddress(search)) return await matchingIsbn(host, isbn) ? { editionUrl: search, isbn } : null;
+    if (bookAddress(search) && await matchingIsbn(host, isbn)) return { editionUrl: search, isbn };
 
-    const links = await host.attribute("main a.bookTitle[href], #searchResults a.bookTitle[href], a.bookTitle[href]", "href");
-    const candidates = [...new Set(links.map(bookAddress).filter(Boolean))].slice(0, 5);
-    for (const candidate of candidates) {
-        const actual = await host.goto(candidate);
-        if (bookAddress(actual) && await matchingIsbn(host, isbn)) return { editionUrl: actual, isbn };
+    let candidates = [];
+    if (search && !bookAddress(search)) {
+        const links = await host.attribute("main a.bookTitle[href], #searchResults a.bookTitle[href], a.bookTitle[href]", "href");
+        candidates = [...new Set(links.map(bookAddress).filter(Boolean))].slice(0, 5);
+        for (const candidate of candidates) {
+            const actual = await host.goto(candidate);
+            if (bookAddress(actual) && await matchingIsbn(host, isbn)) return { editionUrl: actual, isbn };
+        }
     }
-    return null;
+
+    // The ISBN endpoint can resolve an edition even when search offers no usable links.
+    const direct = await host.goto(origin + "/book/isbn/" + isbn);
+    if (bookAddress(direct) && await matchingIsbn(host, isbn)) return { editionUrl: direct, isbn };
+    if (bookAddress(search) || candidates.length || bookAddress(direct)) return noMatch(host, "edition_not_verified");
+    return noMatch(host, search ? "no_candidates" : "page_unavailable");
 }
 
 async function readDetail(host, label) {
@@ -95,13 +107,13 @@ async function extract(host, operation, input) {
     const detail = label => readDetail(host, label);
     const schema = await bookSchema(host, input);
     const title = await first(".BookPageTitleSection__title h1") ?? clean(schema?.name);
+    if (!title) return noMatch(host, "title_missing");
     if (operation === "cover") {
         const images = await host.attribute(".BookCover img, img[data-testid='coverImage'], img[role='presentation']", "src");
         for (const image of [...new Set(images.filter(Boolean))].slice(0, 3))
             if (title && await host.downloadImage(image, "navigate")) return { isbn: book.isbn, title };
-        return null;
+        return noMatch(host, "cover_missing");
     }
-    if (!title) return null;
     const published = (await detail("Published"))?.split(" by ");
     const pages = Number(/^(\d+)\s+pages/i.exec(await detail("Format") ?? "")?.[1] ?? schema?.numberOfPages);
     const structured = await structuredAuthors(host, book.editionUrl);

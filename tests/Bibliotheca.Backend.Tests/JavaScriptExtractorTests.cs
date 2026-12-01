@@ -458,6 +458,7 @@ public class JavaScriptExtractorTests
     {
         const string origin = "https://www.goodreads.com";
         const string search = origin + "/search?query=" + Isbn;
+        const string byIsbn = origin + "/book/isbn/" + Isbn;
         const string product = origin + "/book/show/123.Example";
         const string wrong = origin + "/book/show/456.Other_Edition";
         const string coverUrl = "https://i.gr-assets.com/fixture.png";
@@ -501,6 +502,10 @@ public class JavaScriptExtractorTests
             requests.Enqueue(url);
             return url switch
             {
+                byIsbn when schemaOnly => new HttpResponseMessage(HttpStatusCode.Redirect)
+                    { Headers = { Location = new Uri(product) } },
+                byIsbn => new HttpResponseMessage(HttpStatusCode.Accepted) { Content = new StringContent("") },
+                search when schemaOnly => Html("<main>No result links</main>"),
                 search => Html($"""<main><a class="bookTitle" href="{wrong}">Another edition</a><a class="bookTitle" href="{product}">Example</a></main>"""),
                 wrong => Html("""<div class="EditionDetails"><dl class="DescListItem"><dt>ISBN</dt><dd>9789895870714</dd></dl></div>"""),
                 product when schemaOnly => Html($$"""
@@ -541,7 +546,9 @@ public class JavaScriptExtractorTests
         Assert.Equal(bytes, cover.Image);
 
         correctEdition = false;
-        Assert.False((await fetcher.FetchBookAsync(Isbn, default)).Success);
+        var unavailable = await fetcher.FetchBookAsync(Isbn, default);
+        Assert.False(unavailable.Success);
+        Assert.Equal("Upstream did not provide a usable page (HTTP 202)", unavailable.FailureReason);
         Assert.False((await fetcher.FetchCoverAsync(Isbn, default)).Success);
 
         schemaOnly = true;

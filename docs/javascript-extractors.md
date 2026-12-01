@@ -299,6 +299,14 @@ logger to Debug to see evaluation timing and policy decisions, or Trace to
 include host operation names and response lengths. The logs omit page
 contents and credentials.
 
+Browser packages may call `await host.report?.(code)` before returning no
+result. Supported codes are `page_unavailable`, `no_candidates`,
+`edition_not_verified`, `metadata_missing`, `title_missing`, and
+`cover_missing`. The backend translates these codes into readable messages,
+adds the latest navigation status when available, and lists each failed
+provider under **Settings → Imports → Failed ISBNs**. Provide a reason code
+only and keep upstream content out of the report.
+
 The VM runs on a dedicated thread, while asynchronous browser operations
 run separately. This keeps the Jint allocation budget independent of
 HTML and network processing on the host. Up to four evaluations can run

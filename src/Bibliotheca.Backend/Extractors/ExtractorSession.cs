@@ -8,6 +8,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     ExtractorManifest manifest, string operation, CancellationToken token, ILogger? logger, ExtractorExecutionPolicy policy)
 {
     internal const string HostBindings = """
+        report: async code => parse(await call("report", code, "")),
         goto: async url => parse(await call("goto", url, "")),
         fill: async (selector, value) => parse(await call("fill", selector, value)),
         click: async selector => parse(await call("click", selector, "")),
@@ -37,6 +38,23 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     private Uri? nativeSource;
     private Exception? networkFailure;
     private Exception? fatalNetworkFailure;
+
+    private string? outcome;
+    private int? navigationStatus;
+
+    internal string NoMatchReason
+    {
+        get
+        {
+            var reason = navigationStatus switch
+            {
+                202 or 204 => "Upstream did not provide a usable page",
+                404 or 410 when outcome is null or "Could not open the page" => "Page not found",
+                _ => outcome ?? "No match reported by the extractor"
+            };
+            return navigationStatus is { } status ? $"{reason} (HTTP {status})" : reason;
+        }
+    }
 
     public Uri? Source
     {
@@ -320,6 +338,20 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     {
         switch (method)
         {
+            case "report":
+                outcome = input switch
+                {
+                    "page_unavailable" => "Could not open the page",
+                    "no_candidates" => "No edition links found",
+                    "edition_not_verified" when outcome == "No usable cover found" => outcome,
+                    "edition_not_verified" => "Could not confirm the requested ISBN in the available editions",
+                    "metadata_missing" => "Book metadata missing or unreadable",
+                    "title_missing" => "Confirmed edition has no readable title",
+                    "cover_missing" => "No usable cover found",
+                    _ => outcome
+                };
+                return "null";
+
             case "goto":
                 var destination = Resolve(input);
                 if (!AllowsNavigation(destination))
@@ -403,7 +435,8 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
                 requestedNavigation = null;
                 navigation = await page.GotoAsync(canonical.Url.AbsoluteUri, new() { WaitUntil = WaitUntilState.DOMContentLoaded });
             }
-            return navigation?.Status == 404 ? "null" : JsonSerializer.Serialize(Source?.AbsoluteUri);
+            navigationStatus = navigation?.Status;
+            return navigationStatus is 404 or 410 ? "null" : JsonSerializer.Serialize(Source?.AbsoluteUri);
         }
         finally
         {

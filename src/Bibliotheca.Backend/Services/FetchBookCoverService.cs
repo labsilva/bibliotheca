@@ -22,6 +22,7 @@ public class FetchBookCoverService : FetcherBaseService, IServiceExecutor<FetchB
         _logger.LogDebug("Prioritizing cover fetchers");
         var fetchers = PrioritizeFetchers(_coverFetchers);
         FetchedCover? cover = null;
+        var attempts = new List<string>();
         foreach (var coverFetcher in fetchers)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -35,23 +36,22 @@ public class FetchBookCoverService : FetcherBaseService, IServiceExecutor<FetchB
                     _logger.LogInformation("Cover fetched from {fetcher}", fetcherName);
                     break;
                 }
-                _logger.LogInformation("No cover returned by {fetcher}", fetcherName);
+                var reason = cover.FailureReason ?? "No match reported by the extractor";
+                attempts.Add($"{fetcherName}: {reason}");
+                _logger.LogInformation("No cover returned by {Fetcher} for ISBN {Isbn}: {Reason}", fetcherName, args.Isbn, reason);
             }
             catch (Exception ex)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                _logger.LogError(ex, "Fetching cover from {fetcher} failed", fetcherName);
+                var reason = Extractors.ExtractorFailureReason.Describe(ex);
+                attempts.Add($"{fetcherName}: {reason}");
+                _logger.LogError(ex, "Fetching cover from {Fetcher} failed for ISBN {Isbn}: {Reason}", fetcherName, args.Isbn, reason);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
-        if(cover is null)
-        {
-            return new FetchedCover
-            {
-                Success = false
-            };
-        }
-        return cover;
+        return cover?.Success == true
+            ? cover
+            : (cover ?? new FetchedCover { Success = false }) with { FailedAttempts = attempts };
     }
 }
 

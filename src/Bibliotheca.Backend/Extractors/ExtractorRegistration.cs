@@ -8,7 +8,7 @@ namespace Bibliotheca.Backend.Extractors;
 internal interface IExtractor
 {
     ExtractorDefinition Definition { get; }
-    Task<ExtractorResult?> ExtractBookAsync(string operation, string isbn, CancellationToken token);
+    Task<ExtractorResult?> ExtractBookAsync(string operation, string isbn, CancellationToken token, Action<string>? onNoMatch = null);
     Task<AuthorBiographyResult?> ExtractAuthorAsync(AuthorBiographyInput input, CancellationToken token);
 }
 
@@ -16,8 +16,8 @@ internal sealed class JavaScriptExtractor(ExtractorDefinition definition, Extrac
 {
     public ExtractorDefinition Definition => definition;
 
-    public Task<ExtractorResult?> ExtractBookAsync(string operation, string isbn, CancellationToken token) =>
-        runtime.RunAsync(definition, operation, isbn, token);
+    public Task<ExtractorResult?> ExtractBookAsync(string operation, string isbn, CancellationToken token, Action<string>? onNoMatch = null) =>
+        runtime.RunAsync(definition, operation, isbn, token, onNoMatch);
 
     public Task<AuthorBiographyResult?> ExtractAuthorAsync(AuthorBiographyInput input, CancellationToken token) =>
         runtime.RunAuthorAsync(definition, input, token);

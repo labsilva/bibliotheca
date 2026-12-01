@@ -102,9 +102,11 @@ internal static class ExtractorCheckCommand
             if (EditionIsbn.Normalize(options["--isbn"][0]) is not { } isbn)
                 return new("failed", "invalid_isbn", 2);
             var extractor = services.GetRequiredKeyedService<IExtractor>(id);
-            var result = await extractor.ExtractBookAsync(operation, isbn, token);
-            return Outcome.FromCount(operation == "cover" ? result?.Cover is { Success: true } ? 1 : 0 :
+            string? reason = null;
+            var result = await extractor.ExtractBookAsync(operation, isbn, token, value => reason = value);
+            var outcome = Outcome.FromCount(operation == "cover" ? result?.Cover is { Success: true } ? 1 : 0 :
                 result is null ? 0 : 1);
+            return reason is null ? outcome : outcome with { Reason = reason };
         }
 
         if (operation == "authorBiography")

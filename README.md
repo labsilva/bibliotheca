@@ -77,3 +77,25 @@ to sign in again. See [account roles](docs/deployment.md#account-roles).
 
 See [`.env.example`](.env.example) and [`appsettings.example.json`](appsettings.example.json)
 for configuration examples.
+
+### Backend logs
+
+The API writes redacted logs to the console and to UTF-8 text files (one JSON
+entry per line). Administrators can open **Settings → Logs** to filter by level,
+search messages and categories, load older entries, and copy selected entries.
+
+The default location is `data/logs` relative to the backend content root.
+In either Docker Compose deployment this is `/app/data/logs`, on the
+existing API data mount, so replacing the container preserves the logs.
+For a dedicated mount, create a directory writable by the API container user,
+add `- ./logs:/app/logs` to the API service's `volumes` list, and set
+`BackendLogs__Directory: /app/logs` in that service's `environment`. Keep the
+log directory outside the web root and give each backend instance its own
+directory.
+
+Files rotate at UTC midnight or before exceeding 10 MiB. On writes, the
+backend removes the oldest rotated files beyond seven UTC days or 100 MiB
+total. Override these defaults using `BackendLogs__MaxFileBytes`,
+`BackendLogs__RetentionDays`, and `BackendLogs__MaxTotalBytes` or the matching
+`BackendLogs` keys in appsettings.json. File write failures are reported to
+the console and the API continues running.

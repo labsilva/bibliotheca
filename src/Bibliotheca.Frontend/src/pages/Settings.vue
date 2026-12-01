@@ -10,7 +10,7 @@
         </div>
       </header>
 
-      <SettingsTabs v-model="activeTab" :tabs="tabs" />
+      <SettingsTabs v-model="activeTab" :tabs="visibleTabs" />
 
       <main class="settings-page__content">
         
@@ -172,6 +172,8 @@
           </SettingsSection>
         </template>
 
+        <BackendLogs v-else-if="activeTab === 'logs' && canInvite" />
+
         <template v-else-if="activeTab === 'users'">
           <UserDirectory />
           <SettingsSection
@@ -224,6 +226,7 @@ import ExternalProviderSettings from '@/components/settings/ExternalProviderSett
 import CatalogueRefreshSettings from '@/components/settings/CatalogueRefreshSettings.vue'
 import AuthorRefreshSettings from '@/components/settings/AuthorRefreshSettings.vue'
 import AuthorDuplicateSettings from '@/components/settings/AuthorDuplicateSettings.vue'
+import BackendLogs from '@/components/settings/BackendLogs.vue'
 import UserDirectory from '@/components/settings/UserDirectory.vue'
 
 const tabs = [
@@ -237,12 +240,14 @@ const tabs = [
       props: { icon: 'fa-solid fa-database' }
     } },
     { id: 'users', label: 'Users', icon: 'fa-solid fa-users' },
+    { id: 'logs', label: 'Logs' },
     // { id: 'dashboard', label: 'Dashboard' },
     // { id: 'appearance', label: 'Appearance' },
 ]
 
 const store = useSettingsStore()
 const canInvite = ref(false)
+const visibleTabs = computed(() => canInvite.value ? tabs : tabs.filter(tab => tab.id !== 'logs'))
 
 onMounted(async () => {
   store.initialize()

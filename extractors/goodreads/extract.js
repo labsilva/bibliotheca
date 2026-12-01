@@ -61,7 +61,7 @@ async function bookSchema(host, isbn) {
 
 async function matchingIsbn(host, isbn) {
     if (!(await host.text(isbnLabels)).length && (await host.attribute(detailsButton, "aria-label")).length) {
-        await host.click(detailsButton);
+        await host.click(detailsButton, "edition-details");
         await host.waitForSelector(".EditionDetails");
     }
     const values = await host.text(isbnLabels);
@@ -78,9 +78,9 @@ async function searchFromHomepage(host, isbn) {
     // Older runtimes can still load this package using the direct search URL.
     if (!host.submit) return host.goto(origin + "/search?query=" + isbn);
     const field = "#sitesearch_field";
-    if (!await host.goto(origin + "/") || !(await host.attribute(field, "id")).length) return null;
+    if (!await host.goto(origin + "/", "homepage") || !(await host.attribute(field, "id")).length) return null;
     await host.fill(field, isbn);
-    return host.submit(field);
+    return host.submit(field, "isbn-search");
 }
 
 async function findBook(host, isbn) {
@@ -92,13 +92,13 @@ async function findBook(host, isbn) {
         const links = await host.attribute("main a.bookTitle[href], #searchResults a.bookTitle[href], a.bookTitle[href]", "href");
         candidates = [...new Set(links.map(bookAddress).filter(Boolean))].slice(0, 5);
         for (const candidate of candidates) {
-            const actual = await host.goto(candidate);
+            const actual = await host.goto(candidate, "edition");
             if (bookAddress(actual) && await matchingIsbn(host, isbn)) return { editionUrl: actual, isbn };
         }
     }
 
     // The ISBN endpoint can resolve an edition even when search offers no usable links.
-    const direct = await host.goto(origin + "/book/isbn/" + isbn);
+    const direct = await host.goto(origin + "/book/isbn/" + isbn, "isbn-fallback");
     if (bookAddress(direct) && await matchingIsbn(host, isbn)) return { editionUrl: direct, isbn };
     if (bookAddress(search) || candidates.length || bookAddress(direct)) return noMatch(host, "edition_not_verified");
     return noMatch(host, search ? "no_candidates" : "page_unavailable");

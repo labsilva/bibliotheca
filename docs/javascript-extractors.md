@@ -311,6 +311,11 @@ adds the latest navigation status when available, and lists each failed
 provider under **Settings → Imports → Failed ISBNs**. Provide a reason code
 only and keep upstream content out of the report.
 
+Goodreads logs its homepage, ISBN form submission, edition navigation, edition
+details, and direct ISBN fallback at Information level. Each completed step
+includes elapsed time and, for navigation, the HTTP status when available.
+The CLI sends these lines to stderr and writes its JSON summary to stdout.
+
 The VM runs on a dedicated thread, while asynchronous browser operations
 run separately. This keeps the Jint allocation budget independent of
 HTML and network processing on the host. Up to four evaluations can run

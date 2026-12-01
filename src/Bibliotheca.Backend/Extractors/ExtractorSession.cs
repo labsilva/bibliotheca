@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Bibliotheca.Backend.Fetchers;
 using Microsoft.Playwright;
@@ -9,10 +10,10 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
 {
     internal const string HostBindings = """
         report: async code => parse(await call("report", code, "")),
-        goto: async url => parse(await call("goto", url, "")),
-        submit: async selector => parse(await call("submit", selector, "")),
+        goto: async (url, stage = "") => parse(await call("goto", url, stage)),
+        submit: async (selector, stage = "") => parse(await call("submit", selector, stage)),
         fill: async (selector, value) => parse(await call("fill", selector, value)),
-        click: async selector => parse(await call("click", selector, "")),
+        click: async (selector, stage = "") => parse(await call("click", selector, stage)),
         waitForSelector: async selector => parse(await call("waitForSelector", selector, "")),
         text: async selector => parse(await call("text", selector, "")),
         attribute: async (selector, name) => parse(await call("attribute", selector, name)),
@@ -322,10 +323,47 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     private async Task<string> ExecuteHostCallAsync(string method, string input, string argument)
     {
         logger?.LogTrace("Extractor {ExtractorId} {Operation} starting host call {Method}", manifest.Id, operation, method);
-        var result = await DispatchAsync(method, input, argument);
+        var stage = (method, argument) switch
+        {
+            ("goto", "homepage") => "homepage",
+            ("submit", "isbn-search") => "submit ISBN search",
+            ("goto", "edition") => "open edition",
+            ("goto", "isbn-fallback") => "direct ISBN fallback",
+            ("click", "edition-details") => "open edition details",
+            _ => null
+        };
+        var navigationStage = stage is not null && method is ("goto" or "submit");
+        if (navigationStage) navigationStatus = null;
+        var started = Stopwatch.GetTimestamp();
+        if (stage is not null)
+            logger?.LogInformation("Extractor {ExtractorId} {Operation} starting {Stage}", manifest.Id, operation, stage);
+        string result;
+        try
+        {
+            result = await DispatchAsync(method, input, argument);
+        }
+        catch
+        {
+            if (stage is not null)
+                LogStage(stage, navigationStage, started, token.IsCancellationRequested ? "cancelled" : "failed");
+            throw;
+        }
+        if (stage is not null)
+            LogStage(stage, navigationStage, started, result == "null" ? "no usable result" : "completed");
         logger?.LogTrace("Extractor {ExtractorId} {Operation} host call {Method} returned {Length} characters",
             manifest.Id, operation, method, result.Length);
         return result;
+    }
+
+    private void LogStage(string stage, bool navigationStage, long started, string result)
+    {
+        var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        if (navigationStage && navigationStatus is { } status)
+            logger?.LogInformation("Extractor {ExtractorId} {Operation} {Stage}: {Result}, HTTP {StatusCode}, {ElapsedMs} ms",
+                manifest.Id, operation, stage, result, status, elapsed);
+        else
+            logger?.LogInformation("Extractor {ExtractorId} {Operation} {Stage}: {Result}, {ElapsedMs} ms",
+                manifest.Id, operation, stage, result, elapsed);
     }
 
     public async Task DrainAsync()

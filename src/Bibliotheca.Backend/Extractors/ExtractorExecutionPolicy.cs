@@ -28,14 +28,14 @@ internal sealed class ExtractorExecutionPolicy : IDisposable
         ResponseBytes = Read("ResponseBytes", 2 * 1024 * 1024);
         CoverBytes = Read("CoverBytes", 5 * 1024 * 1024);
         ApiTimeout = TimeSpan.FromSeconds(Read("ApiTimeoutSeconds", 60));
-        BrowserTimeout = TimeSpan.FromSeconds(Read("BrowserTimeoutSeconds", 15));
+        BrowserTimeout = TimeSpan.FromSeconds(Read("BrowserTimeoutSeconds", 60, defaultValue: 15));
         minimumInterval = limits.GetValue("MinimumRequestIntervalMs", 25);
         if (minimumInterval is < 25 or > 60_000)
             throw new InvalidDataException("MinimumRequestIntervalMs must be between 25 and 60000.");
 
-        int Read(string key, int maximum)
+        int Read(string key, int maximum, int? defaultValue = null)
         {
-            var value = limits.GetValue(key, maximum);
+            var value = limits.GetValue(key, defaultValue ?? maximum);
             if (value < 1 || value > maximum)
                 throw new InvalidDataException($"Extractor limit {key} must be between 1 and {maximum}.");
             return value;

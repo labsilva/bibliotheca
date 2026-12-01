@@ -321,11 +321,11 @@ browser extractor tests with local network fixtures.
 
 The manifest declares what a package can request. Deployment policy can
 restrict operations and origins. The API shares
-the following limits across browser and API extractors. Set lower ceilings
+the following limits across browser and API extractors. Configure these limits
 under `Extractors:Limits` using settings such as
 `Extractors__Limits__ConcurrentExecutions=2`.
 
-| Setting | Default and maximum |
+| Setting | Default (and maximum unless specified) |
 | --- | ---: |
 | `ConcurrentExecutions` | 4 |
 | `ConcurrentRequests` | 8 |
@@ -334,7 +334,7 @@ under `Extractors:Limits` using settings such as
 | `ResponseBytes` per non-image response | 2,097,152 |
 | `CoverBytes` per image response | 5,242,880 |
 | `ApiTimeoutSeconds` | 60 |
-| `BrowserTimeoutSeconds` | 15 |
+| `BrowserTimeoutSeconds` | 15 seconds, maximum 60 seconds |
 
 The per-package request interval defaults to 25 ms. Set
 `Extractors__Limits__MinimumRequestIntervalMs` between 25 and 60,000 ms

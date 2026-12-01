@@ -92,6 +92,7 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
             Proxy = proxy,
             AcceptDownloads = false
         });
+        context.SetDefaultTimeout((float)policy.BrowserTimeout.TotalMilliseconds);
         using var sessionStop = CancellationTokenSource.CreateLinkedTokenSource(token);
         ExtractorSession? session = null;
         IPage? page = null;

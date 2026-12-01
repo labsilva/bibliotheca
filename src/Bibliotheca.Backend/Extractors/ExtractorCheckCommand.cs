@@ -51,6 +51,8 @@ internal static class ExtractorCheckCommand
             builder.Services.Configure<PlaywrightOptions>(builder.Configuration.GetSection(PlaywrightOptions.ConfigurationName));
             builder.Services.AddExtractors(builder.Configuration, builder.Environment.ContentRootPath);
             await using var application = builder.Build();
+            var browserBudget = application.Services.GetRequiredService<ExtractorExecutionPolicy>().BrowserTimeout;
+            cancellation.CancelAfter(TimeSpan.FromSeconds(Math.Max(30, browserBudget.TotalSeconds + 5)));
             var outcome = await CheckAsync(application.Services, builder.Configuration, provider, operation, options, cancellation.Token);
             return Finish(outcome.Status, outcome.Reason, outcome.Code, outcome.Count);
         }

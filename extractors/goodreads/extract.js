@@ -103,10 +103,8 @@ async function findBook(host, isbn, operation) {
         }
     }
 
-    // Try the ISBN endpoint only after the form search yielded no verified edition.
-    const direct = await host.goto(origin + "/book/isbn/" + isbn, "isbn-fallback");
-    if (bookAddress(direct) && await matchingIsbn(host, isbn, operation)) return { editionUrl: direct, isbn };
-    if (bookAddress(search) || candidates.length || bookAddress(direct)) return noMatch(host, "edition_not_verified");
+    // Resolve editions through the search results; the direct ISBN endpoint is unreliable.
+    if (bookAddress(search) || candidates.length) return noMatch(host, "edition_not_verified");
     return noMatch(host, "no_candidates");
 }
 

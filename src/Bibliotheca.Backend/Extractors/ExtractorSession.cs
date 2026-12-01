@@ -342,7 +342,6 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
             ("goto", "homepage") => "homepage",
             ("submit", "isbn-search") => "submit ISBN search",
             ("goto", "edition") => "open edition",
-            ("goto", "isbn-fallback") => "direct ISBN fallback",
             ("click", "edition-details") => "open edition details",
             _ => null
         };

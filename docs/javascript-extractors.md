@@ -315,8 +315,8 @@ adds the latest navigation status when available, and lists each failed
 provider under **Settings → Imports → Failed ISBNs**. Provide a reason code
 only and keep upstream content out of the report.
 
-Goodreads logs its homepage, ISBN form submission, edition navigation, edition
-details, and direct ISBN fallback at Information level. Each completed step
+Goodreads logs its homepage, ISBN form submission, edition navigation, and edition
+details at Information level. Each completed step
 includes elapsed time and, for navigation, the HTTP status when available.
 The CLI sends these lines to stderr and writes its JSON summary to stdout.
 

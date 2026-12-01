@@ -121,8 +121,12 @@ public sealed partial class BackendLogStore
     public BackendLogPage Read(string? before, string? level, string? search, int limit, CancellationToken cancellationToken)
     {
         var cursor = before?.Split(':');
+        LogFile[] files;
+        lock (sync) files = Files();
+        var newest = files.LastOrDefault();
+        var liveCursor = newest is null ? "start" : $"{newest.Info.Name}:{newest.Length}";
         var entries = new List<(BackendLogEntry Entry, string Cursor)>();
-        foreach (var file in Files().Reverse())
+        foreach (var file in files.Reverse())
         {
             cancellationToken.ThrowIfCancellationRequested();
             var comparison = cursor is null ? -1 : string.CompareOrdinal(file.Info.Name, cursor[0]);
@@ -134,17 +138,14 @@ public sealed partial class BackendLogStore
             {
                 using var stream = file.Info.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 using var reader = new StreamReader(stream);
-                for (var index = 1; index < maxLine && reader.ReadLine() is { } line; index++)
+                var length = file.Length;
+                long offset = 0;
+                for (var index = 1; index < maxLine && offset < length && reader.ReadLine() is { } line; index++)
                 {
+                    offset += Encoding.UTF8.GetByteCount(line) + 1;
+                    if (offset > length) break;
                     cancellationToken.ThrowIfCancellationRequested();
-                    BackendLogEntry? entry;
-                    try { entry = JsonSerializer.Deserialize<BackendLogEntry>(line); }
-                    catch (JsonException) { continue; } // A writer may have been interrupted mid-entry.
-                    if (entry?.Message is null || entry.Category is null ||
-                        level is not null && !level.Equals(entry.Level, StringComparison.OrdinalIgnoreCase) ||
-                        search is not null && !entry.Message.Contains(search, StringComparison.OrdinalIgnoreCase) &&
-                        !entry.Category.Contains(search, StringComparison.OrdinalIgnoreCase))
-                        continue;
+                    if (MatchEntry(line, level, search) is not { } entry) continue;
                     if (matches.Count == remaining) matches.Dequeue();
                     matches.Enqueue((entry, $"{file.Info.Name}:{index}"));
                 }
@@ -154,7 +155,65 @@ public sealed partial class BackendLogStore
             if (entries.Count > limit) break;
         }
         return new BackendLogPage(entries.Take(limit).Select(item => item.Entry).ToArray(),
-            entries.Count > limit ? entries[limit - 1].Cursor : null);
+            entries.Count > limit ? entries[limit - 1].Cursor : null, liveCursor);
+    }
+
+    public BackendLogPage ReadAfter(string after, string? level, string? search, int limit, CancellationToken cancellationToken)
+    {
+        var cursor = after == "start" ? null : after.Split(':');
+        var entries = new List<BackendLogEntry>();
+        LogFile[] files;
+        lock (sync) files = Files();
+        foreach (var file in files)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var comparison = cursor is null ? 1 : string.CompareOrdinal(file.Info.Name, cursor[0]);
+            if (comparison < 0) continue;
+            var offset = comparison == 0 ? long.Parse(cursor![1], CultureInfo.InvariantCulture) : 0;
+            var length = file.Length;
+            if (offset >= length) continue;
+            try
+            {
+                using var stream = file.Info.Open(FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                stream.Position = offset;
+                using var reader = new StreamReader(stream);
+                while (offset < length && reader.ReadLine() is { } line)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    offset += Encoding.UTF8.GetByteCount(line) + 1;
+                    if (offset > length) break;
+                    after = $"{file.Info.Name}:{offset}";
+                    if (MatchEntry(line, level, search) is not { } entry) continue;
+                    entries.Add(entry);
+                    if (entries.Count == limit)
+                        return new BackendLogPage(entries.ToArray(), null, after);
+                }
+                after = $"{file.Info.Name}:{length}";
+            }
+            catch (FileNotFoundException) { continue; } // Retention removed the file after enumeration.
+        }
+        return new BackendLogPage(entries.ToArray(), null, after);
+    }
+
+    private static BackendLogEntry? MatchEntry(string line, string? level, string? search)
+    {
+        BackendLogEntry? entry;
+        try { entry = JsonSerializer.Deserialize<BackendLogEntry>(line); }
+        catch (JsonException) { return null; } // A writer may have been interrupted mid-entry.
+        if (entry?.Message is null || entry.Category is null ||
+            level is not null && !level.Equals(entry.Level, StringComparison.OrdinalIgnoreCase) ||
+            search is not null && !entry.Message.Contains(search, StringComparison.OrdinalIgnoreCase) &&
+            !entry.Category.Contains(search, StringComparison.OrdinalIgnoreCase))
+            return null;
+        return entry;
+    }
+
+    public static bool IsValidLiveCursor(string cursor)
+    {
+        if (cursor == "start") return true;
+        var parts = cursor.Split(':');
+        return parts.Length == 2 && FileName().IsMatch(parts[0]) &&
+            long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out _);
     }
 
     private LogFile[] Files()
@@ -166,7 +225,7 @@ public sealed partial class BackendLogStore
                 .Select(file => (Info: file, Match: FileName().Match(file.Name)))
                 .Where(file => file.Match.Success)
                 .Select(file => new LogFile(file.Info, file.Match.Groups[1].Value,
-                    int.Parse(file.Match.Groups[2].Value, CultureInfo.InvariantCulture)))
+                    int.Parse(file.Match.Groups[2].Value, CultureInfo.InvariantCulture), file.Info.Length))
                 .OrderBy(file => file.Info.Name, StringComparer.Ordinal).ToArray();
         }
         catch (DirectoryNotFoundException) { return []; }
@@ -184,7 +243,7 @@ public sealed partial class BackendLogStore
 
     [GeneratedRegex(@"\Abackend-([0-9]{8})-([0-9]{9})\.log\z", RegexOptions.CultureInvariant)]
     private static partial Regex FileName();
-    private sealed record LogFile(FileInfo Info, string Day, int Number);
+    private sealed record LogFile(FileInfo Info, string Day, int Number, long Length);
 
     private sealed class BackendLogTarget(BackendLogStore store) : Target
     {
@@ -195,4 +254,4 @@ public sealed partial class BackendLogStore
 }
 
 public sealed record BackendLogEntry(DateTimeOffset Timestamp, string Level, string Category, string Message);
-public sealed record BackendLogPage(BackendLogEntry[] Entries, string? NextCursor);
+public sealed record BackendLogPage(BackendLogEntry[] Entries, string? NextCursor, string LiveCursor);

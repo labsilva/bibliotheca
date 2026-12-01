@@ -33,6 +33,37 @@ public sealed class BackendLogStoreTests
     }
 
     [Fact]
+    public void LiveCursorDeliversFilteredBatchesInOrderAcrossRotation()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        try
+        {
+            var day = new DateTimeOffset(2026, 12, 1, 23, 59, 0, TimeSpan.Zero);
+            var store = new BackendLogStore(directory.FullName, 1024, 7, 8192);
+            var empty = store.Read(null, "Error", null, 2, default);
+            Assert.Equal("start", empty.LiveCursor);
+            store.Append(day, "Info", "Fixture", "old entry");
+            var snapshot = store.Read(null, "Error", null, 2, default);
+            Assert.Empty(snapshot.Entries);
+            store.Append(day, "Warn", "Fixture", "ignored");
+            store.Append(day, "Error", "Fixture", "first é");
+            store.Append(day.AddMinutes(2), "Error", "Fixture", "second");
+            store.Append(day.AddMinutes(2), "Error", "Fixture", "third");
+
+            var first = store.ReadAfter(snapshot.LiveCursor, "Error", null, 2, default);
+            Assert.Equal(["first é", "second"], first.Entries.Select(e => e.Message));
+            var second = store.ReadAfter(first.LiveCursor, "Error", null, 2, default);
+            Assert.Equal("third", Assert.Single(second.Entries).Message);
+            Assert.Empty(store.ReadAfter(second.LiveCursor, "Error", null, 2, default).Entries);
+            store.Append(day.AddMinutes(2), "Info", "Fixture", "advances even with no matches");
+            var filtered = store.ReadAfter(second.LiveCursor, "Error", null, 2, default);
+            Assert.Empty(filtered.Entries);
+            Assert.NotEqual(second.LiveCursor, filtered.LiveCursor);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void PrunesOldestFilesByAgeAndTotalSize()
     {
         var directory = Directory.CreateTempSubdirectory();

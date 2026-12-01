@@ -46,6 +46,13 @@ public sealed partial class HttpApplicationTests
             var entry = Assert.Single(page!.Entries);
             Assert.Contains("[redacted]", entry.Message);
             Assert.DoesNotContain("credential marker", entry.Message);
+            factory.Services.GetRequiredService<ILoggerFactory>().CreateLogger("LogFixture")
+                .LogError("Log privacy fixture: newer entry");
+            var newer = await api.GetFromJsonAsync<BackendLogPage>(
+                path + "?level=Error&search=Log%20privacy%20fixture&after=" + Uri.EscapeDataString(page.LiveCursor));
+            Assert.Equal("Log privacy fixture: newer entry", Assert.Single(newer!.Entries).Message);
+            using var invalidCursor = await api.GetAsync(path + "?after=invalid");
+            Assert.Equal(HttpStatusCode.BadRequest, invalidCursor.StatusCode);
             using var invalid = await api.GetAsync(path + "?limit=101");
             Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         }

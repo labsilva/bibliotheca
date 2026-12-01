@@ -82,7 +82,8 @@ for configuration examples.
 
 The API writes redacted logs to the console and to UTF-8 text files (one JSON
 entry per line). Administrators can open **Settings → Logs** to filter by level,
-search messages and categories, load older entries, and copy selected entries.
+search messages and categories, load older entries, and copy selected entries. Live mode polls for new entries
+every three seconds and pauses when the tab is hidden.
 
 The default location is `data/logs` relative to the backend content root.
 In either Docker Compose deployment this is `/app/data/logs`, on the

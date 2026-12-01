@@ -90,6 +90,7 @@ p { margin: 4px 0 0; }
 }
 .icon-only p {
   position: absolute;
+  pointer-events: none;
   z-index: 1;
   inset-inline-end: 0;
   width: min(220px, 60vw);

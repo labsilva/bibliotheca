@@ -114,6 +114,7 @@ test('the homepage connects personal reading, tasks and the reading year', async
 
 test('rating preview, keyboard selection and Escape respect persisted reading data', async ({ page }) => {
   let rating = 2
+  await page.route('**/api/wishlist', route => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/books/42', route => route.fulfill({ json: {
     book: { bookId: 42, title: 'Matilda', authors: [] },
     userBook: { rating, readingStatus: 'Read', shelve: { shelveName: 'Favorites' } },
@@ -124,6 +125,7 @@ test('rating preview, keyboard selection and Escape respect persisted reading da
     return route.fulfill({ json: {} })
   })
   await page.goto('/books/42')
+  await expect(page.getByText('Could not load your wishlist.')).toBeVisible()
   const stars = page.getByRole('radiogroup').getByRole('radio')
   await stars.nth(3).hover()
   await expect(page.locator('.star-btn.active')).toHaveCount(4)

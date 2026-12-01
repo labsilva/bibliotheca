@@ -343,7 +343,7 @@ under `Extractors:Limits` using settings such as
 | `ConcurrentExecutions` | 4 |
 | `ConcurrentRequests` | 8 |
 | `ApiRequests` per execution | 48 |
-| `BrowserRequests` per execution | 128 |
+| `BrowserRequests` per execution | 128, maximum 512 |
 | `ResponseBytes` per non-image response | 2,097,152 |
 | `CoverBytes` per image response | 5,242,880 |
 | `ApiTimeoutSeconds` | 60 |

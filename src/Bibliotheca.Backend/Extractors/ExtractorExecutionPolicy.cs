@@ -24,7 +24,7 @@ internal sealed class ExtractorExecutionPolicy : IDisposable
         executions = new(Read("ConcurrentExecutions", 4), 4);
         network = new(Read("ConcurrentRequests", 8), 8);
         ApiRequests = Read("ApiRequests", 48);
-        BrowserRequests = Read("BrowserRequests", 128);
+        BrowserRequests = Read("BrowserRequests", 512, defaultValue: 128);
         ResponseBytes = Read("ResponseBytes", 2 * 1024 * 1024);
         CoverBytes = Read("CoverBytes", 5 * 1024 * 1024);
         ApiTimeout = TimeSpan.FromSeconds(Read("ApiTimeoutSeconds", 60));

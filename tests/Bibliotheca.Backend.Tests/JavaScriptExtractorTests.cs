@@ -284,6 +284,12 @@ public class JavaScriptExtractorTests
                 {
                     var url = request.RequestUri!.AbsoluteUri;
                     requests.Enqueue(url);
+                    if (id == "goodreads" && url == origin + "/")
+                        return Html("""
+                            <form action="/search" method="get">
+                              <input id="sitesearch_field" name="q">
+                            </form>
+                            """);
                     if (request.RequestUri.AbsolutePath is "/pesquisa" or "/search" ||
                         request.RequestUri.AbsolutePath.StartsWith("/pesquisa/", StringComparison.Ordinal))
                         return new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(product) } };
@@ -379,7 +385,7 @@ public class JavaScriptExtractorTests
 
             requests.Clear();
             mode = "redirect";
-            await Assert.ThrowsAsync<Jint.Runtime.PromiseRejectedException>(() => lookup.FindAsync("Jane Doe", editions, default));
+            await Assert.ThrowsAsync<PlaywrightException>(() => lookup.FindAsync("Jane Doe", editions, default));
             Assert.DoesNotContain(requests, url => url.Contains("blocked.example", StringComparison.Ordinal));
         }
     }

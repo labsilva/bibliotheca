@@ -7,7 +7,7 @@
             <component :is="icon" />
           </span>
         </slot>
-        <h2 class="settings-section__title">{{ title }}</h2>
+        <h3 class="settings-section__title">{{ title }}</h3>
       </div>
 
       <p v-if="subtitle" class="settings-section__subtitle">

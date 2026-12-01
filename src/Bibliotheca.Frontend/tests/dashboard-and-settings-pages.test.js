@@ -77,8 +77,10 @@ it('edits library preferences, uploads an ISBN file and generates an invite', as
     .mockResolvedValueOnce({ status: 200, data: { inviteCode: 'test-invite' } })
   api.put.mockResolvedValueOnce({ status: 200 })
   const pinia = createPinia()
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/settings', component: Settings }] })
+  await router.push('/settings')
   const wrapper = mount(Settings, {
-    global: { plugins: [pinia], stubs: { 'font-awesome-icon': true, FontAwesomeIcon: true } },
+    global: { plugins: [pinia, router], stubs: { 'font-awesome-icon': true, FontAwesomeIcon: true } },
   })
   await vi.advanceTimersByTimeAsync(0)
   const store = useSettingsStore(pinia)
@@ -104,6 +106,9 @@ it('edits library preferences, uploads an ISBN file and generates an invite', as
     library: expect.objectContaining({ readBooksCount: 32, showShelves: false }),
   }), expect.objectContaining({ headers: { Authorization: 'Bearer reader-token' } }))
 
+  expect(wrapper.find('input[type="file"]').exists()).toBe(false)
+  await router.push('/settings?section=imports')
+  await vi.advanceTimersByTimeAsync(0)
   const fileInput = wrapper.get('input[type="file"]')
   const file = new File(['9780140328721'], 'books.txt')
   expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeDefined()
@@ -113,16 +118,12 @@ it('edits library preferences, uploads an ISBN file and generates an invite', as
   await vi.advanceTimersByTimeAsync(0)
   expect(api.post).toHaveBeenCalledWith('/api/library/_upload', expect.any(FormData), expect.any(Object))
   expect(wrapper.text()).toContain('File queued for import.')
-  await wrapper.findAll('button').find(button => button.text().trim() === 'Imports').trigger('click')
-  await vi.advanceTimersByTimeAsync(0)
-  expect(wrapper.find('input[type="file"]').exists()).toBe(false)
   await wrapper.findAll('button').find(button => button.text() === 'Check import status').trigger('click')
   await vi.advanceTimersByTimeAsync(0)
   expect(wrapper.text()).toContain('Completed with errors')
   expect(wrapper.text()).toContain('1 of 2 imported, 1 failed')
 
-  const users = wrapper.findAll('button').find(button => button.text().trim() === 'Users')
-  await users.trigger('click')
+  await router.push('/settings?section=users')
   await vi.advanceTimersByTimeAsync(0)
   expect(wrapper.get('[aria-label="Registered users"]').text()).toContain('Test Reader')
   const addUser = wrapper.findAll('button').find(button => button.text().trim() === 'New user')
@@ -142,11 +143,11 @@ it.each([false, 'unavailable'])('hides invitation creation when administrator pe
     if (endpoint === '/api/users') return { data: { items: [], total: 0, pageSize: 20 } }
     return { data: [] }
   })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/settings', component: Settings }] })
+  await router.push('/settings?section=users')
   const wrapper = mount(Settings, {
-    global: { plugins: [createPinia()], stubs: { 'font-awesome-icon': true, FontAwesomeIcon: true } },
+    global: { plugins: [createPinia(), router], stubs: { 'font-awesome-icon': true, FontAwesomeIcon: true } },
   })
-  await flushPromises()
-  await wrapper.findAll('button').find(button => button.text().trim() === 'Users').trigger('click')
   await flushPromises()
   expect(wrapper.findAll('button').some(button => button.text().trim() === 'New user')).toBe(false)
 })
@@ -159,5 +160,5 @@ it('opens import status from the dashboard link', async () => {
   await flushPromises()
   expect(wrapper.text()).toContain('Import status')
   expect(wrapper.get('#isbn-imports').text()).toContain('Check import status')
-  expect(wrapper.find('input[type="file"]').exists()).toBe(false)
+  expect(wrapper.get('#isbn-upload').find('input[type="file"]').exists()).toBe(true)
 })

@@ -124,8 +124,8 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     {
         if (Interlocked.CompareExchange(ref fatalNetworkFailure, error, null) is null)
         {
-            logger?.LogWarning("Extractor {ExtractorId} {Operation} stopped by browser network policy: {FailureType}",
-                manifest.Id, operation, error.GetType().Name);
+            logger?.LogWarning("Extractor {ExtractorId} {Operation} stopped by browser network policy: {FailureType} ({FailureReason})",
+                manifest.Id, operation, error.GetType().Name, error.Message);
             _ = CloseFailedContextAsync();
         }
     }

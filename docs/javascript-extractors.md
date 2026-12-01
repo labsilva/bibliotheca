@@ -70,7 +70,25 @@ The package declares its credit selectors and URL identity patterns in
 `authorRefresh` settings define source priority, fallback and when a
 biography can replace an existing one.
 Goodreads fills a missing biography after the other sources have been tried.
-Wook and Bertrand can also supply a photo URL from an approved resource origin.
+Goodreads, Wook and Bertrand can supply a photo URL from an approved
+resource origin. For Goodreads, allow `https://images.gr-assets.com` in any
+explicit resource-origin override to accept portraits hosted there.
+
+## Goodreads metadata and author profiles
+
+Goodreads verifies an edition's ISBN before returning book metadata, its cover
+or evidence for an author lookup. Book details can come from the edition panel
+or an ISBN-matched structured book record. Author profiles can return a
+biography and portrait after the writer's credit is verified on that edition.
+
+For a custom installation, copy the complete `extractors/goodreads` package
+and restart the API. To roll back, restore the previous package and restart.
+Run these commands with the deployment's browser settings:
+
+```sh
+dotnet Bibliotheca.Backend.dll extractors check goodreads metadata --isbn 9780439708180
+dotnet Bibliotheca.Backend.dll extractors check goodreads authorBiography --name "J.K. Rowling" --isbn 9780439708180
+```
 
 ## Compatibility with existing data
 

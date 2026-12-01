@@ -1,6 +1,9 @@
 function normalizedIsbn(value) {
     const isbn = String(value ?? "").replace(/[- ]/g, "").toUpperCase();
-    if (/^[0-9]{13}$/.test(isbn)) return isbn;
+    if (/^97[89][0-9]{10}$/.test(isbn)) {
+        const sum = [...isbn].reduce((total, digit, index) => total + Number(digit) * (index % 2 ? 3 : 1), 0);
+        return sum % 10 === 0 ? isbn : null;
+    }
     if (!/^[0-9]{9}[0-9X]$/.test(isbn)) return null;
     const digits = isbn.slice(0, 9);
     const check = (11 - [...digits].reduce((total, digit, index) => total + Number(digit) * (10 - index), 0) % 11) % 11;
@@ -11,48 +14,73 @@ function normalizedIsbn(value) {
 }
 
 const origin = "https://www.goodreads.com";
-const bookPath = /^\/book\/show\/\d+[\w.-]*(?:[?#].*)?$/;
+const bookPath = /^\/book\/show\/\d+[\w.-]*\/?(?:[?#].*)?$/;
 
 function bookAddress(value) {
     const path = value?.replace(/^https:\/\/www\.goodreads\.com(?=\/)/i, "");
-    return bookPath.test(path) ? origin + path.split(/[?#]/, 1)[0] : null;
+    return bookPath.test(path) ? origin + path.split(/[?#]/, 1)[0].replace(/\/$/, "") : null;
 }
 
 function clean(value) {
-    return value?.replace(/\s+/g, " ").trim() || undefined;
+    return typeof value === "string" ? value.replace(/\s+/g, " ").trim() || undefined : undefined;
 }
 
 function publicationDate(value) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value ?? "")) {
+        const time = Date.parse(value);
+        return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value ? value : undefined;
+    }
     const date = /^(\w+)\s+(\d{1,2}),?\s+(\d{4})/.exec(value ?? "");
     if (!date) return undefined;
     const months = ["January", "February", "March", "April", "May", "June",
         "July", "August", "September", "October", "November", "December"];
     const month = months.indexOf(date[1]) + 1;
-    return month ? date[3] + "-" + String(month).padStart(2, "0") + "-01" : undefined;
+    const day = Number(date[2]);
+    if (!month || day < 1 || day > new Date(Date.UTC(Number(date[3]), month, 0)).getUTCDate()) return undefined;
+    return date[3] + "-" + String(month).padStart(2, "0") + "-" + date[2].padStart(2, "0");
+}
+
+const detailsButton = "button[aria-label='Book details and editions']";
+const isbnLabels = ".EditionDetails .DescListItem:has(> dt:is(:text-is('ISBN'), :text-is('ISBN13'), :text-is('ISBN-13'))) > dd";
+
+async function bookSchema(host, isbn) {
+    for (const raw of (await host.text("script[type='application/ld+json']")).slice(0, 6)) {
+        try {
+            const book = JSON.parse(raw);
+            if (book?.["@type"] === "Book" && normalizedIsbn(book.isbn) === isbn) return book;
+        } catch {
+            continue;
+        }
+    }
+}
+
+async function matchingIsbn(host, isbn) {
+    if (!(await host.text(isbnLabels)).length && (await host.attribute(detailsButton, "aria-label")).length) {
+        await host.click(detailsButton);
+        await host.waitForSelector(".EditionDetails");
+    }
+    const values = await host.text(isbnLabels);
+    for (const value of values) {
+        const candidates = value.match(/\b(?:97[89](?:[-\s]*\d){10}|\d(?:[-\s]*\d){8}[-\s]*[\dX])\b/gi) ?? [];
+        if (candidates.some(candidate => normalizedIsbn(candidate.replace(/\s/g, "")) === isbn)) return true;
+    }
+
+    // Only fall back to structured data when edition details did not provide an ISBN.
+    return !values.length && Boolean(await bookSchema(host, isbn));
 }
 
 async function findBook(host, isbn) {
     const search = await host.goto(origin + "/search?query=" + isbn);
     if (!search) return null;
-    const details = "button[aria-label='Book details and editions']";
-    let product = bookAddress(search);
-    if (!product) {
-        const links = await host.attribute("main a.bookTitle[href], #searchResults a.bookTitle[href], a.bookTitle[href]", "href");
-        product = links.map(bookAddress).find(Boolean);
-        if (!product) return null;
-        const actual = await host.goto(product);
-        if (!bookAddress(actual)) return null;
-        product = actual;
-    } else {
-        product = search;
-    }
-    await host.click(details);
-    await host.waitForSelector(".EditionDetails .DescListItem:has(> dt:text-is(\"ISBN\")) > dd");
-    const detail = label => readDetail(host, label);
-    const editionIsbn = (await detail("ISBN"))?.match(/^[0-9Xx-]+/)?.[0];
-    if (normalizedIsbn(editionIsbn) !== isbn) return null;
+    if (bookAddress(search)) return await matchingIsbn(host, isbn) ? { editionUrl: search, isbn } : null;
 
-    return { editionUrl: product, isbn: editionIsbn };
+    const links = await host.attribute("main a.bookTitle[href], #searchResults a.bookTitle[href], a.bookTitle[href]", "href");
+    const candidates = [...new Set(links.map(bookAddress).filter(Boolean))].slice(0, 5);
+    for (const candidate of candidates) {
+        const actual = await host.goto(candidate);
+        if (bookAddress(actual) && await matchingIsbn(host, isbn)) return { editionUrl: actual, isbn };
+    }
+    return null;
 }
 
 async function readDetail(host, label) {
@@ -65,7 +93,8 @@ async function extract(host, operation, input) {
     if (!book) return null;
     const first = async selector => clean((await host.text(selector))[0]);
     const detail = label => readDetail(host, label);
-    const title = await first(".BookPageTitleSection__title h1");
+    const schema = await bookSchema(host, input);
+    const title = await first(".BookPageTitleSection__title h1") ?? clean(schema?.name);
     if (operation === "cover") {
         const images = await host.attribute(".BookCover img, img[data-testid='coverImage'], img[role='presentation']", "src");
         for (const image of [...new Set(images.filter(Boolean))].slice(0, 3))
@@ -74,20 +103,23 @@ async function extract(host, operation, input) {
     }
     if (!title) return null;
     const published = (await detail("Published"))?.split(" by ");
-    const pages = Number(/^(\d+)\s+pages/i.exec(await detail("Format") ?? "")?.[1]);
-    const authors = ':is(.ContributorLinksList, .BookPageMetadataSection__contributor) ' +
-        '.ContributorLink:not(:has(.ContributorLink__role:text-matches("illustrat", "i"))) .ContributorLink__name';
+    const pages = Number(/^(\d+)\s+pages/i.exec(await detail("Format") ?? "")?.[1] ?? schema?.numberOfPages);
+    const structured = await structuredAuthors(host, book.editionUrl);
+    const displayed = structured ?? (await authorCredits(host)).map(credit => credit.name);
+    const schemaAuthors = Array.isArray(schema?.author) ? schema.author : [schema?.author];
+    const authors = displayed.length ? displayed : schemaAuthors.map(author => clean(author?.name ?? author)).filter(Boolean);
     return {
         isbn: book.isbn,
         title,
         subtitle: await first(".BookPageTitleSection__title h3.Text__title3 a"),
-        authors: await structuredAuthors(host, book.editionUrl) ?? (await host.text(authors)).map(clean).filter(Boolean),
-        synopsis: await first(".BookPageMetadataSection__description"),
+        authors: [...new Set(authors)],
+        hasStructuredAuthors: authors.length > 0,
+        synopsis: await first(".BookPageMetadataSection__description") ?? clean(schema?.description),
         genres: (await host.text(".BookPageMetadataSection__genreButton")).map(clean).filter(Boolean),
-        language: await detail("Language") ?? "English",
+        language: await detail("Language") ?? clean(schema?.inLanguage),
         collection: await detail("Series"),
-        publisher: published?.length > 1 ? published.at(-1) : undefined,
-        publishedOn: publicationDate(published?.[0]),
+        publisher: published?.length > 1 ? published.at(-1) : clean(schema?.publisher?.name ?? schema?.publisher),
+        publishedOn: publicationDate(published?.[0]) ?? publicationDate(schema?.datePublished),
         pages: Number.isInteger(pages) && pages > 0 && pages <= 100000 ? pages : undefined
     };
 }
@@ -111,16 +143,12 @@ function authorAddress(value) {
 async function extractBiography(host, input) {
     const expected = authorKey(input.name);
     const candidates = new Map();
-    const selector = ':is(.ContributorLinksList, .BookPageMetadataSection__contributor) ' +
-        'a.ContributorLink[href*="/author/show/"]:not(:has(.ContributorLink__role:text-matches("illustrat", "i")))';
     for (const [editionIndex, edition] of input.editions.entries()) {
         const book = edition.isbn && await findBook(host, edition.isbn);
         if (!book) continue;
-        const names = await host.text(selector + " .ContributorLink__name");
-        const links = await host.attribute(selector + ":has(.ContributorLink__name)", "href");
-        for (const [index, name] of names.entries()) {
+        for (const { name, url } of await authorCredits(host)) {
             if (authorKey(name) !== expected) continue;
-            const profile = authorAddress(links[index]);
+            const profile = authorAddress(url);
             if (profile && await host.authorEvidence(profile.url, input.name)) candidates.set(profile.id, { ...book, editionIndex, address: profile.url });
         }
         if (candidates.size > 1) return { ambiguous: true };
@@ -132,12 +160,28 @@ async function extractBiography(host, input) {
     if (authorKey(name) !== expected) return null;
     const biography = biographyText((await host.text(".aboutAuthorInfo span[id^='freeText']:not([id^='freeTextContainer'])"))[0]) ??
         biographyText((await host.text("[data-testid='authorBiography'], .AuthorPage__biography, .aboutAuthorInfo"))[0]);
-    return biography ? { ...proof, name, biography } : null;
+    const portraits = [
+        ...await host.attribute("a[href^='/photo/author/'] img[itemprop='image']", "src"),
+        ...await host.attribute("meta[property='og:image']", "content")
+    ];
+    const photoUrl = portraits.find(url =>
+        /^https:\/\/(?:images\.gr-assets\.com|images-na\.ssl-images-amazon\.com|i\.gr-assets\.com)\/[^?#]+/i.test(url) &&
+        !/(?:no[-_]?photo|no[-_]?image|placeholder|goodreads[-_]?logo)/i.test(url));
+    return biography || photoUrl ? { ...proof, name, biography, photoUrl } : null;
 }
 
 function isBookAuthor(role) {
     return ["", "author", "co-author", "coauthor", "writer", "adaptor", "adapter", "adaptation", "story"]
         .includes((role ?? "").trim().replace(/^\(|\)$/g, "").trim().toLowerCase());
+}
+
+async function authorCredits(host) {
+    const selector = ":is(.ContributorLinksList, .BookPageMetadataSection__contributor) .ContributorLink";
+    const rows = await host.rows(selector, [
+        [".ContributorLink__name", null], [".ContributorLink__role", null], [null, "href"]
+    ]);
+    return rows.filter(([name, role]) => clean(name) && isBookAuthor(role))
+        .map(([name, , url]) => ({ name: clean(name), url }));
 }
 
 async function structuredAuthors(host, url) {
@@ -158,5 +202,5 @@ async function structuredAuthors(host, url) {
             ? await host.json(selector, [...state, edge.node.__ref, "name"]) : undefined));
         if (name && !authors.some(author => author.toLowerCase() === name.toLowerCase())) authors.push(name);
     }
-    return authors;
+    return authors.length ? authors : undefined;
 }

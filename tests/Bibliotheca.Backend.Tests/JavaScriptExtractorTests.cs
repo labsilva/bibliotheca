@@ -513,9 +513,10 @@ public class JavaScriptExtractorTests
                     { Headers = { Location = new Uri(product) } },
                 byIsbn => new HttpResponseMessage(HttpStatusCode.Accepted) { Content = new StringContent("") },
                 search when schemaOnly => Html("<main>No result links</main>"),
-                search => Html($"""<main><a class="bookTitle" href="{wrong}">Another edition</a><a class="bookTitle" href="{product}">Example</a></main>"""),
+                search => Html("""<main><div id="search-results-region"><a href="/book/show/456.Other_Edition">Another edition</a><a href="/book/show/123.Example">Example</a></div></main>"""),
                 wrong => Html("""<div class="EditionDetails"><dl class="DescListItem"><dt>ISBN</dt><dd>9789895870714</dd></dl></div>"""),
                 product when schemaOnly => Html($$"""
+                    <button aria-label="Book details and editions">Details</button>
                     <script type="application/ld+json">
                     {"@type":"Book","isbn":"{{Isbn}}","name":"Structured edition","author":{"name":"Jane Doe"},
                      "description":"Structured synopsis","numberOfPages":120,"datePublished":"1988-01-16"}

@@ -14,7 +14,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         submit: async (selector, stage = "") => parse(await call("submit", selector, stage)),
         fill: async (selector, value) => parse(await call("fill", selector, value)),
         click: async (selector, stage = "") => parse(await call("click", selector, stage)),
-        waitForSelector: async selector => parse(await call("waitForSelector", selector, "")),
+        waitForSelector: async (selector, timeoutMs = "") => parse(await call("waitForSelector", selector, String(timeoutMs))),
         text: async selector => parse(await call("text", selector, "")),
         attribute: async (selector, name) => parse(await call("attribute", selector, name)),
         json: async (selector, path) => parse(await call("json", selector, JSON.stringify(path))),
@@ -428,8 +428,24 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
                 return "true";
 
             case "waitForSelector":
-                await page.Locator(input).WaitForAsync();
-                return "true";
+                if (argument.Length == 0)
+                {
+                    await page.Locator(input).WaitForAsync();
+                    return "true";
+                }
+                if (!int.TryParse(argument, out var timeoutMs) || timeoutMs is < 1 or > 10000)
+                    throw new InvalidDataException("Extractor selector timeout must be between 1 and 10000 milliseconds.");
+                try
+                {
+                    await page.Locator(input).First.WaitForAsync(new() { Timeout = timeoutMs });
+                    return "true";
+                }
+                catch (TimeoutException) when (!token.IsCancellationRequested)
+                {
+                    logger?.LogInformation("Extractor {ExtractorId} {Operation} optional selector not visible within {TimeoutMs} ms",
+                        manifest.Id, operation, timeoutMs);
+                    return "false";
+                }
 
             case "text" when Source is not null:
             case "attribute" when Source is not null:

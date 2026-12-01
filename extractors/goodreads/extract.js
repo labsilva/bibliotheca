@@ -62,7 +62,7 @@ async function bookSchema(host, isbn) {
 async function matchingIsbn(host, isbn) {
     if (!(await host.text(isbnLabels)).length && (await host.attribute(detailsButton, "aria-label")).length) {
         await host.click(detailsButton, "edition-details");
-        await host.waitForSelector(".EditionDetails");
+        await host.waitForSelector(isbnLabels, 2500);
     }
     const values = await host.text(isbnLabels);
     for (const value of values) {
@@ -89,7 +89,7 @@ async function findBook(host, isbn) {
 
     let candidates = [];
     if (search && !bookAddress(search)) {
-        const links = await host.attribute("main a.bookTitle[href], #searchResults a.bookTitle[href], a.bookTitle[href]", "href");
+        const links = await host.attribute("main a.bookTitle[href], #searchResults a.bookTitle[href], a.bookTitle[href], #search-results-region a[href^='/book/show/'], [aria-label='Search results'] a[href^='/book/show/']", "href");
         candidates = [...new Set(links.map(bookAddress).filter(Boolean))].slice(0, 5);
         for (const candidate of candidates) {
             const actual = await host.goto(candidate, "edition");

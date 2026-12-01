@@ -301,7 +301,9 @@ contents and credentials.
 
 For a search form that navigates the main frame, use `host.fill(selector, value)`
 and `host.submit(selector)`. Submission presses Enter and waits for the
-destination document under the same navigation policy as `host.goto`.
+destination document under the same navigation policy as `host.goto`. For optional content,
+`host.waitForSelector(selector, timeoutMs)` returns false if the element
+does not become visible within the requested wait (1–10,000 ms).
 
 Browser packages may call `await host.report?.(code)` before returning no
 result. Supported codes are `page_unavailable`, `no_candidates`,

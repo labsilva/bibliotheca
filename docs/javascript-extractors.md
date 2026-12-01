@@ -118,6 +118,68 @@ ID before and after the restart and verify an ISBN lookup and cover import.
 Restore the previous script and restart to roll back. To return to the
 previous configuration, set `Extractors__Providers__bertrand__Enabled=false` and restart the API.
 
+## AbeBooks
+
+The bundled `abebooks` package looks up metadata and covers by ISBN-13.
+It requires no credentials. It verifies the ISBN against the edition's
+structured data before returning metadata or downloading its cover.
+
+To install or update it in a custom package directory, copy the complete
+`extractors/abebooks` directory and restart the API. To roll back, restore
+the previous package or set `Extractors__Providers__abebooks__Enabled=false`
+and restart the API.
+
+### Install a package without cloning the repository
+
+From the directory containing `docker-compose.app.yml`, download and run the
+installer with Node.js 22 or later. It writes the named package to
+`./extractors/<name>/`. Pass `--ref` with a branch, tag or commit to select
+a version, including when restoring an earlier release. Without `--ref`, an
+interactive run prompts for `master` (stable), `development` (testing) or
+another Git reference. Press Enter to accept `master`, which is also the
+default for non-interactive runs.
+
+```sh
+curl -fsSLo install-extractor.mjs https://raw.githubusercontent.com/labsilva/bibliotheca/master/scripts/install-extractor.mjs
+node install-extractor.mjs abebooks
+```
+
+On a host without Node.js, run the downloaded script with Docker and keep
+`-it` enabled for the prompts.
+
+```sh
+docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work node:22-alpine node install-extractor.mjs abebooks
+```
+
+When the installer asks to update `docker-compose.app.yml`, answer yes to add
+the read-only mount under `services.bibliotheca.volumes`. Pass `--compose` to
+approve the update in a non-interactive shell. If you decline, the installer
+prints the mount for you to add manually. For a customized Compose file
+that the installer cannot edit, add the mount to that list manually.
+
+```yaml
+      - ./extractors/abebooks:/app/bundled-extractors/abebooks:ro
+```
+
+The other packages bundled in the image remain available. This mount uses the default
+package directory. If you have set `Extractors__Directory`, mount the package
+as an immediate child of that directory.
+
+Recreate the API and web containers after adding the mount or reinstalling
+the package so Docker binds the current package directory.
+
+```sh
+docker compose -f docker-compose.app.yml up -d --no-build --no-deps --force-recreate bibliotheca web
+```
+
+Run these checks from the application content directory to verify the
+provider with the deployment's browser settings.
+
+```sh
+dotnet Bibliotheca.Backend.dll extractors check abebooks metadata --isbn 9789896600495
+dotnet Bibliotheca.Backend.dll extractors check abebooks cover --isbn 9789896600495
+```
+
 ## Version 1 contract
 
 Each enabled provider directory contains `manifest.json` and `extract.js`.

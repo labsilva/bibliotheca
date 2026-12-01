@@ -54,6 +54,12 @@ Prefer an associated GitHub issue. Use the issue supplied by the user or look
 for a matching open issue. Continue if none is available, and create one only
 when authorized. Reference the associated issue in the pull request.
 
+After validating completed development on a branch other than `development` or
+`master`, commit the changes for the task and push the branch to the repository
+remote. Verify the commit is available remotely before reporting delivery.
+Follow explicit instructions to keep changes local. Opening or merging a pull
+request, deleting a branch, and updating an issue require separate authorization.
+
 ### Releases
 
 1. Promote `development` to `master` through a PR.
@@ -72,7 +78,7 @@ deploy the exact image tested, promote the tested registry digest.
 
 Use `$bibliotheca-issues` to list open issues or retrieve an issue by number. The skill reads the live backlog with authenticated GitHub CLI (`gh`) against `labsilva/bibliotheca`, including comments and sub-issues where relevant.
 
-Use `$bibliotheca-deliver` to implement and validate the change. Pass the selected issue number when available. An authorized delivery also updates the applicable GitHub Projects status, posts a report and closes the issue once the work is published and the acceptance criteria are met. State the scope of publication and GitHub updates in the request.
+Use `$bibliotheca-deliver` to implement and validate the change. Pass the selected issue number when available. An authorized delivery also updates the applicable GitHub Projects status, posts a report and closes the issue once the work is published and the acceptance criteria are met. Specify any additional GitHub updates in the request.
 
 ## Official .NET skills
 

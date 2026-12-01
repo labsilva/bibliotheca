@@ -24,6 +24,10 @@
         </li>
       </router-link>
 
+      <router-link :to="{ name: 'wishlist' }">
+        <li class="item wishlist-item"><font-awesome-icon :icon="faBookmark" /><span>Wishlist</span></li>
+      </router-link>
+
       <!-- Authors -->
       <router-link :to="{ name: 'all-authors' }">
         <li class="item" :class="{ active: isExactActive }" role="link">
@@ -71,6 +75,7 @@
 
 <script setup>
 import { ref } from 'vue'
+import { faBookmark } from '@fortawesome/free-solid-svg-icons'
 import UserLibraries from './UserLibraries.vue'
 import UserShelves from './UserShelves.vue'
 
@@ -112,6 +117,7 @@ function onNavClick(event) {
   box-shadow: 0 0 6px var(--brand-glow);
 }
 .item.active{background:#1b2330}
+.router-link-exact-active .wishlist-item { background: var(--brand-hover); }
 
 .icon{width:20px; text-align:center}
 .pill{margin-left:auto; background:#1b2330; color:var(--text); font-size:12px; padding:2px 8px; border-radius:999px}

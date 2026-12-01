@@ -48,6 +48,11 @@ const router = createRouter({
           meta: { title: 'Shelve' } 
         },
 
+        { path: 'wishlist',
+          name: 'wishlist',
+          component: () => import('@/pages/Wishlist.vue'),
+          meta: { title: 'Wishlist' } },
+
         { path: 'books',
           name: 'all-books',
           component: () => import('@/pages/Books.vue'),

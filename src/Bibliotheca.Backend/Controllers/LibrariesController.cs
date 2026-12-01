@@ -282,6 +282,7 @@ public class LibrariesController : Controller
             userBook = new UserBook
             {
                 BookId = bookId,
+                ShelveId = shelve.ShelveId,
                 Shelve = shelve,
                 User = user,
                 ReadingStatus = BookReadingStatus.Unread,
@@ -293,6 +294,7 @@ public class LibrariesController : Controller
         else
         {
             // Update shelf
+            userBook.ShelveId = shelve.ShelveId;
             userBook.Shelve = shelve;
         }
 

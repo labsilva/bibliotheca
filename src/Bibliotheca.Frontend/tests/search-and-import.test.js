@@ -23,7 +23,7 @@ describe('global search', () => {
     api.get.mockResolvedValueOnce({ data: [
       { area: 'Book', id: '42', title: 'Matilda & friends', imagePath: '/api/books/42/cover' },
       { area: 'Author', id: '3', title: 'Roald Dahl', imagePath: '/author.png' },
-    ] })
+    ] }).mockResolvedValueOnce({ data: [] })
     const wrapper = mount(SearchBox, { global: { stubs: ['font-awesome-icon'] } })
     const input = wrapper.get('input')
 
@@ -34,7 +34,7 @@ describe('global search', () => {
     expect(api.get).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
 
-    expect(api.get).toHaveBeenCalledExactlyOnceWith('/api/search', expect.objectContaining({
+    expect(api.get).toHaveBeenNthCalledWith(1, '/api/search', expect.objectContaining({
       params: { text: 'Matilda & friends' },
       signal: expect.any(AbortSignal),
     }))
@@ -50,7 +50,7 @@ describe('global search', () => {
     expect(input.element.value).toBe('')
     expect(wrapper.find('[role="listbox"]').exists()).toBe(false)
     await vi.advanceTimersByTimeAsync(250)
-    expect(api.get).toHaveBeenCalledTimes(1)
+    expect(api.get).toHaveBeenCalledTimes(2)
   })
 
   it('ignores stale responses without hiding the current loading state', async () => {

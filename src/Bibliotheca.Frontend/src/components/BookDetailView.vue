@@ -39,6 +39,8 @@
           </div>
         </div>
         <div class="actions">
+          <WishlistToggle :key="book.book.bookId" :wishlist="wishlist" :book-id="book.book.bookId"
+                          :isbn="book.book.isbn" icon-only />
           <button disabled title="Editing is unavailable">✎</button>
           <button :disabled="saving.refresh" title="Refresh metadata" @click="emit('refresh')">
             <font-awesome-icon icon="fa-solid fa-refresh" />
@@ -126,6 +128,9 @@
 
 <script setup>
 import { computed } from 'vue'
+import WishlistToggle from '@/components/WishlistToggle.vue'
+import { useWishlist } from '@/composables/useWishlist.js'
+
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import TagPicker from '@/components/TagPicker.vue'
 import ContributorsList from '@/components/ContributorsList.vue'
@@ -134,6 +139,8 @@ import ShelvesDropdown from '@/components/ShelvesDropdown.vue'
 import SeriesButton from '@/components/SeriesButton.vue';
 import BookRating from '@/components/BookRating.vue'
 import CommentBox from '@/components/CommentBox.vue'
+
+const wishlist = useWishlist()
 
 const props = defineProps({
   book: { type: Object, required: true },

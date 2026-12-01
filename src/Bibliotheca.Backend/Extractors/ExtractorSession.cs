@@ -426,7 +426,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
             case "click" when Source is not null:
                 try
                 {
-                    await page.Locator(input).ClickAsync(argument == "edition-details" ? new() { Timeout = 2500 } : null);
+                    await page.Locator(input).ClickAsync(argument == "edition-details" ? new() { Timeout = 10000 } : null);
                     return "true";
                 }
                 catch (TimeoutException) when (argument == "edition-details" && !token.IsCancellationRequested)

@@ -7,6 +7,15 @@ internal static class ExtractorFailureReason
     internal const string InvalidRedirect = "Extractor response contains an invalid redirect destination.";
     internal const string InvalidEditionIsbn = "Extractor returned an invalid edition ISBN.";
 
+    internal static string Describe(Exception error) => error switch
+    {
+        HttpRequestException { StatusCode: { } status } => $"Upstream returned HTTP {(int)status}",
+        HttpRequestException => "Could not reach the upstream service",
+        TimeoutException => "Extractor timed out",
+        Microsoft.Playwright.PlaywrightException => "Browser could not complete the extraction",
+        _ => Classify(error)?.Replace('_', ' ') ?? "Unexpected extractor error"
+    };
+
     public static string? Classify(Exception error) => error switch
     {
         InvalidDataException data => data.Message switch

@@ -45,9 +45,10 @@ public class FetchBookJob
         else
         {
             _logger.LogWarning("ISBN {isbn} data fetch failed", isbn);
-            throw new BookImportException(!fetchedData.Book.Success
-                ? "No metadata was found for this ISBN."
-                : "Could not retrieve the book cover.");
+            var metadataFailed = !fetchedData.Book.Success;
+            var summary = metadataFailed ? "No metadata was found for this ISBN." : "Could not retrieve the book cover.";
+            var attempts = metadataFailed ? fetchedData.Book.FailedAttempts : fetchedData.Cover.FailedAttempts;
+            throw new BookImportException(string.Join("\n", new[] { summary }.Concat(attempts)));
         }
         _logger.LogInformation("ISBN {isbn} request processed", isbn);
 

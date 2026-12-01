@@ -258,6 +258,26 @@ public class CatalogueTests
         Assert.Equal(1, await db.Collections.CountAsync());
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public async Task ImportStoresCoverWhenPublisherIsMissing(string? publisherName)
+    {
+        await using var db = await CreateDatabaseAsync();
+        var service = new StoreFetchedBookService(db, NullLogger<StoreFetchedBookService>.Instance, NoAuthorPhotoLookup.Instance);
+        var import = ImportedBook("9780140328721", "Fantasy", "120");
+        import.Book.PublishedBy = publisherName!;
+
+        var result = await service.ExecuteAsync(import);
+        db.ChangeTracker.Clear();
+
+        Assert.True(result.Result);
+        var book = await db.Books.Include(row => row.Publisher).Include(row => row.BookCover).SingleAsync();
+        Assert.Null(book.Publisher);
+        Assert.Equal(new byte[] { 120 }, book.BookCover!.Cover);
+        Assert.Empty(await db.Publishers.ToListAsync());
+    }
+
     [Fact]
     public async Task CollectionAndSeriesDetailsIncludePersonalReadingStatus()
     {

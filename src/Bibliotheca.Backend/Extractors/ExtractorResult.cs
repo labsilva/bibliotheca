@@ -72,14 +72,25 @@ internal sealed class JavaScriptExtractorFetcher(IExtractor extractor, int prior
     public int Priority => priority;
     internal string Id => extractor.Definition.Manifest.Id;
 
-    public async Task<FetchedBook> FetchBookAsync(string isbn, CancellationToken token) =>
-        (await RunAsync("metadata", isbn, token))?.ToBook() ?? new FetchedBook { Success = false };
+    public async Task<FetchedBook> FetchBookAsync(string isbn, CancellationToken token)
+    {
+        string? reason = null;
+        var result = await RunAsync("metadata", isbn, token, value => reason = value);
+        return result?.ToBook() ?? new FetchedBook { Success = false, FailureReason = reason };
+    }
 
-    public async Task<FetchedCover> FetchCoverAsync(string isbn, CancellationToken token) =>
-        (await RunAsync("cover", isbn, token))?.Cover ?? new FetchedCover { Success = false };
+    public async Task<FetchedCover> FetchCoverAsync(string isbn, CancellationToken token)
+    {
+        string? reason = null;
+        var result = await RunAsync("cover", isbn, token, value => reason = value);
+        return result?.Cover ?? new FetchedCover { Success = false, FailureReason = reason };
+    }
 
-    private Task<ExtractorResult?> RunAsync(string operation, string isbn, CancellationToken token) =>
-        EditionIsbn.Normalize(isbn) is { } normalized
-            ? extractor.ExtractBookAsync(operation, normalized, token)
-            : Task.FromResult<ExtractorResult?>(null);
+    private Task<ExtractorResult?> RunAsync(string operation, string isbn, CancellationToken token, Action<string> onNoMatch)
+    {
+        if (EditionIsbn.Normalize(isbn) is { } normalized)
+            return extractor.ExtractBookAsync(operation, normalized, token, onNoMatch);
+        onNoMatch("Invalid ISBN");
+        return Task.FromResult<ExtractorResult?>(null);
+    }
 }

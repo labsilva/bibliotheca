@@ -65,6 +65,26 @@ public class ExtractorArchitectureTests
         Assert.Equal(1, handler.Requests);
     }
 
+    [Theory]
+    [InlineData(null, 15)]
+    [InlineData("30", 30)]
+    [InlineData("60", 60)]
+    [InlineData("120", 120)]
+    [InlineData("121", null)]
+    public void BrowserTimeoutKeepsItsDefaultAndAcceptsUpToTwoMinutes(string? value, int? expected)
+    {
+        var settings = new Dictionary<string, string?>();
+        if (value is not null) settings["BrowserTimeoutSeconds"] = value;
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        if (expected is null)
+        {
+            Assert.Throws<InvalidDataException>(() => new ExtractorExecutionPolicy(configuration));
+            return;
+        }
+        using var policy = new ExtractorExecutionPolicy(configuration);
+        Assert.Equal(TimeSpan.FromSeconds(expected.Value), policy.BrowserTimeout);
+    }
+
     [Fact]
     public async Task SharedExecutionLimitAppliesAcrossCallers()
     {

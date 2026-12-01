@@ -924,7 +924,9 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var summary = Assert.Single(history!, row => row.Id == batchId);
             Assert.Equal((2, 1, 0, 1, 1), (summary.Total, summary.Succeeded, summary.Pending, summary.Failed, summary.IsbnFailureCount));
             var page = await client.GetFromJsonAsync<PaginatedResult<BatchIsbnFailure>>($"/api/imports/{batchId}/failures");
-            Assert.Equal(failure.Id, Assert.Single(page!.Items).ImportId);
+            var persisted = Assert.Single(page!.Items);
+            Assert.Equal(failure.Id, persisted.ImportId);
+            Assert.Contains("FixtureBookFetcher: No match reported by the extractor", persisted.Reason);
             using var rejectedRetry = await client.PostAsJsonAsync($"/api/imports/{batchId}/retry",
                 new { items = new[] { new { importId = failure.Id, position = 1, isbn = corrected } } });
             Assert.Equal(HttpStatusCode.BadRequest, rejectedRetry.StatusCode);

@@ -1,3 +1,8 @@
+async function noMatch(host, reason) {
+    await host.report?.(reason);
+    return null;
+}
+
 function normalizedIsbn(value) {
     const isbn = String(value ?? "").replace(/[- ]/g, "").toUpperCase();
     if (/^97[89][0-9]{10}$/.test(isbn)) {
@@ -54,12 +59,16 @@ async function bookSchema(host, isbn) {
     }
 }
 
-async function matchingIsbn(host, isbn) {
-    if (!(await host.text(isbnLabels)).length && (await host.attribute(detailsButton, "aria-label")).length) {
-        await host.click(detailsButton);
-        await host.waitForSelector(".EditionDetails");
+async function matchingIsbn(host, isbn, operation) {
+    let values = await host.text(isbnLabels);
+    if (!values.length && operation === "cover" && await bookSchema(host, isbn)) return true;
+    if (!values.length && (await host.attribute(detailsButton, "aria-label")).length) {
+        const clicked = await host.click(detailsButton, "edition-details");
+        if (clicked !== false) {
+            await host.waitForSelector(isbnLabels, 2500);
+            values = await host.text(isbnLabels);
+        }
     }
-    const values = await host.text(isbnLabels);
     for (const value of values) {
         const candidates = value.match(/\b(?:97[89](?:[-\s]*\d){10}|\d(?:[-\s]*\d){8}[-\s]*[\dX])\b/gi) ?? [];
         if (candidates.some(candidate => normalizedIsbn(candidate.replace(/\s/g, "")) === isbn)) return true;
@@ -69,18 +78,34 @@ async function matchingIsbn(host, isbn) {
     return !values.length && Boolean(await bookSchema(host, isbn));
 }
 
-async function findBook(host, isbn) {
-    const search = await host.goto(origin + "/search?query=" + isbn);
-    if (!search) return null;
-    if (bookAddress(search)) return await matchingIsbn(host, isbn) ? { editionUrl: search, isbn } : null;
+async function searchFromHomepage(host, isbn) {
+    // Goodreads requires the browser to open the homepage first and submit the ISBN
+    // through its search form. Follow the returned edition links to the book details
+    // page and verify the edition ISBN before reading metadata or downloading its cover.
+    const field = "#sitesearch_field";
+    if (!await host.goto(origin + "/", "homepage") || !(await host.attribute(field, "id")).length) return null;
+    await host.fill(field, isbn);
+    return host.submit(field, "isbn-search");
+}
 
-    const links = await host.attribute("main a.bookTitle[href], #searchResults a.bookTitle[href], a.bookTitle[href]", "href");
-    const candidates = [...new Set(links.map(bookAddress).filter(Boolean))].slice(0, 5);
-    for (const candidate of candidates) {
-        const actual = await host.goto(candidate);
-        if (bookAddress(actual) && await matchingIsbn(host, isbn)) return { editionUrl: actual, isbn };
+async function findBook(host, isbn, operation) {
+    const search = await searchFromHomepage(host, isbn);
+    if (!search) return noMatch(host, "page_unavailable");
+    if (bookAddress(search) && await matchingIsbn(host, isbn, operation)) return { editionUrl: search, isbn };
+
+    let candidates = [];
+    if (!bookAddress(search)) {
+        const links = await host.attribute("main a.bookTitle[href], #searchResults a.bookTitle[href], a.bookTitle[href], #search-results-region a[href^='/book/show/'], [aria-label='Search results'] a[href^='/book/show/']", "href");
+        candidates = [...new Set(links.map(bookAddress).filter(Boolean))].slice(0, 5);
+        for (const candidate of candidates) {
+            const actual = await host.goto(candidate, "edition");
+            if (bookAddress(actual) && await matchingIsbn(host, isbn, operation)) return { editionUrl: actual, isbn };
+        }
     }
-    return null;
+
+    // Resolve editions through the search results; the direct ISBN endpoint is unreliable.
+    if (bookAddress(search) || candidates.length) return noMatch(host, "edition_not_verified");
+    return noMatch(host, "no_candidates");
 }
 
 async function readDetail(host, label) {
@@ -89,22 +114,29 @@ async function readDetail(host, label) {
 
 async function extract(host, operation, input) {
     if (operation === "authorBiography") return await extractBiography(host, input);
-    const book = await findBook(host, input);
+    const book = await findBook(host, input, operation);
     if (!book) return null;
     const first = async selector => clean((await host.text(selector))[0]);
     const detail = label => readDetail(host, label);
     const schema = await bookSchema(host, input);
     const title = await first(".BookPageTitleSection__title h1") ?? clean(schema?.name);
+    if (!title) return noMatch(host, "title_missing");
     if (operation === "cover") {
         const images = await host.attribute(".BookCover img, img[data-testid='coverImage'], img[role='presentation']", "src");
         for (const image of [...new Set(images.filter(Boolean))].slice(0, 3))
             if (title && await host.downloadImage(image, "navigate")) return { isbn: book.isbn, title };
-        return null;
+        return noMatch(host, "cover_missing");
     }
-    if (!title) return null;
     const published = (await detail("Published"))?.split(" by ");
     const pages = Number(/^(\d+)\s+pages/i.exec(await detail("Format") ?? "")?.[1] ?? schema?.numberOfPages);
-    const structured = await structuredAuthors(host, book.editionUrl);
+    const editionPath = await structuredEditionPath(host, book.editionUrl);
+    const structured = await structuredAuthors(host, editionPath);
+    let publisher = clean(published?.slice(1).join(" by ")) ?? clean(schema?.publisher?.name ?? schema?.publisher);
+    if (!publisher && editionPath) {
+        const details = await host.json(nextDataSelector, [...editionPath, "details"]);
+        if (normalizedIsbn(details?.isbn13 ?? details?.isbn) === book.isbn)
+            publisher = clean(details.publisher);
+    }
     const displayed = structured ?? (await authorCredits(host)).map(credit => credit.name);
     const schemaAuthors = Array.isArray(schema?.author) ? schema.author : [schema?.author];
     const authors = displayed.length ? displayed : schemaAuthors.map(author => clean(author?.name ?? author)).filter(Boolean);
@@ -118,7 +150,7 @@ async function extract(host, operation, input) {
         genres: (await host.text(".BookPageMetadataSection__genreButton")).map(clean).filter(Boolean),
         language: await detail("Language") ?? clean(schema?.inLanguage),
         collection: await detail("Series"),
-        publisher: published?.length > 1 ? published.at(-1) : clean(schema?.publisher?.name ?? schema?.publisher),
+        publisher,
         publishedOn: publicationDate(published?.[0]) ?? publicationDate(schema?.datePublished),
         pages: Number.isInteger(pages) && pages > 0 && pages <= 100000 ? pages : undefined
     };
@@ -184,22 +216,27 @@ async function authorCredits(host) {
         .map(([name, , url]) => ({ name: clean(name), url }));
 }
 
-async function structuredAuthors(host, url) {
+const nextDataSelector = "script#__NEXT_DATA__";
+
+async function structuredEditionPath(host, url) {
     const bookId = /\/book\/show\/(\d+)/.exec(url)?.[1];
-    const selector = "script#__NEXT_DATA__";
-    if (!bookId || !(await host.attribute(selector, "id")).length) return undefined;
+    if (!bookId || !(await host.attribute(nextDataSelector, "id")).length) return undefined;
     const state = ["props", "pageProps", "apolloState"];
-    const reference = await host.json(selector, [...state, "ROOT_QUERY",
+    const reference = await host.json(nextDataSelector, [...state, "ROOT_QUERY",
         'getBookByLegacyId({"legacyId":"' + bookId + '"})', "__ref"]);
-    if (typeof reference !== "string") return undefined;
-    const primary = await host.json(selector, [...state, reference, "primaryContributorEdge"]);
-    const secondary = await host.json(selector, [...state, reference, "secondaryContributorEdges"]);
+    return typeof reference === "string" ? [...state, reference] : undefined;
+}
+
+async function structuredAuthors(host, editionPath) {
+    if (!editionPath) return undefined;
+    const primary = await host.json(nextDataSelector, [...editionPath, "primaryContributorEdge"]);
+    const secondary = await host.json(nextDataSelector, [...editionPath, "secondaryContributorEdges"]);
     if (!primary && !Array.isArray(secondary)) return undefined;
     const authors = [];
     for (const edge of [primary, ...(secondary ?? [])].filter(Boolean).slice(0, 24)) {
         if (!isBookAuthor(edge.role)) continue;
         const name = clean(edge.node?.name ?? (edge.node?.__ref
-            ? await host.json(selector, [...state, edge.node.__ref, "name"]) : undefined));
+            ? await host.json(nextDataSelector, [...editionPath.slice(0, -1), edge.node.__ref, "name"]) : undefined));
         if (name && !authors.some(author => author.toLowerCase() === name.toLowerCase())) authors.push(name);
     }
     return authors.length ? authors : undefined;

@@ -92,6 +92,8 @@ Goodreads verifies an edition's ISBN before returning book metadata, its cover
 or evidence for an author lookup. Book details can come from the edition panel
 or an ISBN-matched structured book record. Author profiles can return a
 biography and portrait after the writer's credit is verified on that edition.
+If you override Goodreads resource origins, include
+`https://dryofg8nmyqjw.cloudfront.net` to allow covers served by that CDN.
 
 For a custom installation, copy the complete `extractors/goodreads` package
 and restart the API. To roll back, restore the previous package and restart.
@@ -299,6 +301,25 @@ logger to Debug to see evaluation timing and policy decisions, or Trace to
 include host operation names and response lengths. The logs omit page
 contents and credentials.
 
+For a search form that navigates the main frame, use `host.fill(selector, value)`
+and `host.submit(selector)`. Submission presses Enter and waits for the
+destination document under the same navigation policy as `host.goto`. For optional content,
+`host.waitForSelector(selector, timeoutMs)` returns false if the element
+does not become visible within the requested wait (1–10,000 ms).
+
+Browser packages may call `await host.report?.(code)` before returning no
+result. Supported codes are `page_unavailable`, `no_candidates`,
+`edition_not_verified`, `metadata_missing`, `title_missing`, and
+`cover_missing`. The backend translates these codes into readable messages,
+adds the latest navigation status when available, and lists each failed
+provider under **Settings → Imports → Failed ISBNs**. Provide a reason code
+only and keep upstream content out of the report.
+
+Goodreads logs its homepage, ISBN form submission, edition navigation, and edition
+details at Information level. Each completed step
+includes elapsed time and, for navigation, the HTTP status when available.
+The CLI sends these lines to stderr and writes its JSON summary to stdout.
+
 The VM runs on a dedicated thread, while asynchronous browser operations
 run separately. This keeps the Jint allocation budget independent of
 HTML and network processing on the host. Up to four evaluations can run
@@ -313,20 +334,20 @@ browser extractor tests with local network fixtures.
 
 The manifest declares what a package can request. Deployment policy can
 restrict operations and origins. The API shares
-the following limits across browser and API extractors. Set lower ceilings
+the following limits across browser and API extractors. Configure these limits
 under `Extractors:Limits` using settings such as
 `Extractors__Limits__ConcurrentExecutions=2`.
 
-| Setting | Default and maximum |
+| Setting | Default (and maximum unless specified) |
 | --- | ---: |
 | `ConcurrentExecutions` | 4 |
 | `ConcurrentRequests` | 8 |
 | `ApiRequests` per execution | 48 |
-| `BrowserRequests` per execution | 128 |
+| `BrowserRequests` per execution | 128, maximum 512 |
 | `ResponseBytes` per non-image response | 2,097,152 |
 | `CoverBytes` per image response | 5,242,880 |
 | `ApiTimeoutSeconds` | 60 |
-| `BrowserTimeoutSeconds` | 15 |
+| `BrowserTimeoutSeconds` | 15 seconds, maximum 120 seconds |
 
 The per-package request interval defaults to 25 ms. Set
 `Extractors__Limits__MinimumRequestIntervalMs` between 25 and 60,000 ms

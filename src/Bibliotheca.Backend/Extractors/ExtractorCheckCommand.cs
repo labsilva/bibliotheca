@@ -47,10 +47,13 @@ internal static class ExtractorCheckCommand
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = [] });
             builder.Logging.ClearProviders();
             builder.Logging.AddSimpleConsole();
+            builder.Logging.AddFilter<ConsoleLoggerProvider>(typeof(ExtractorRuntime).FullName, LogLevel.Information);
             builder.Services.Configure<ConsoleLoggerOptions>(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
             builder.Services.Configure<PlaywrightOptions>(builder.Configuration.GetSection(PlaywrightOptions.ConfigurationName));
             builder.Services.AddExtractors(builder.Configuration, builder.Environment.ContentRootPath);
             await using var application = builder.Build();
+            var browserBudget = application.Services.GetRequiredService<ExtractorExecutionPolicy>().BrowserTimeout;
+            cancellation.CancelAfter(TimeSpan.FromSeconds(Math.Max(30, browserBudget.TotalSeconds + 5)));
             var outcome = await CheckAsync(application.Services, builder.Configuration, provider, operation, options, cancellation.Token);
             return Finish(outcome.Status, outcome.Reason, outcome.Code, outcome.Count);
         }
@@ -70,6 +73,10 @@ internal static class ExtractorCheckCommand
         catch (InvalidDataException error)
         {
             return Finish("failed", ExtractorFailureReason.Classify(error), 1);
+        }
+        catch (Microsoft.Playwright.PlaywrightException)
+        {
+            return Finish("failed", "browser_operation_failed", 1);
         }
         catch (Jint.Runtime.MemoryLimitExceededException)
         {
@@ -102,9 +109,11 @@ internal static class ExtractorCheckCommand
             if (EditionIsbn.Normalize(options["--isbn"][0]) is not { } isbn)
                 return new("failed", "invalid_isbn", 2);
             var extractor = services.GetRequiredKeyedService<IExtractor>(id);
-            var result = await extractor.ExtractBookAsync(operation, isbn, token);
-            return Outcome.FromCount(operation == "cover" ? result?.Cover is { Success: true } ? 1 : 0 :
+            string? reason = null;
+            var result = await extractor.ExtractBookAsync(operation, isbn, token, value => reason = value);
+            var outcome = Outcome.FromCount(operation == "cover" ? result?.Cover is { Success: true } ? 1 : 0 :
                 result is null ? 0 : 1);
+            return reason is null ? outcome : outcome with { Reason = reason };
         }
 
         if (operation == "authorBiography")

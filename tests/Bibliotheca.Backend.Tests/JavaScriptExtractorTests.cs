@@ -284,6 +284,12 @@ public class JavaScriptExtractorTests
                 {
                     var url = request.RequestUri!.AbsoluteUri;
                     requests.Enqueue(url);
+                    if (id == "goodreads" && url == origin + "/")
+                        return Html("""
+                            <form action="/search" method="get">
+                              <input id="sitesearch_field" name="q">
+                            </form>
+                            """);
                     if (request.RequestUri.AbsolutePath is "/pesquisa" or "/search" ||
                         request.RequestUri.AbsolutePath.StartsWith("/pesquisa/", StringComparison.Ordinal))
                         return new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(product) } };
@@ -379,7 +385,7 @@ public class JavaScriptExtractorTests
 
             requests.Clear();
             mode = "redirect";
-            await Assert.ThrowsAsync<Jint.Runtime.PromiseRejectedException>(() => lookup.FindAsync("Jane Doe", editions, default));
+            await Assert.ThrowsAsync<PlaywrightException>(() => lookup.FindAsync("Jane Doe", editions, default));
             Assert.DoesNotContain(requests, url => url.Contains("blocked.example", StringComparison.Ordinal));
         }
     }
@@ -457,10 +463,11 @@ public class JavaScriptExtractorTests
     public async Task GoodreadsReadsMetadataAfterOpeningEditionDetails()
     {
         const string origin = "https://www.goodreads.com";
-        const string search = origin + "/search?query=" + Isbn;
+        const string home = origin + "/";
+        const string search = origin + "/search?utf8=%E2%9C%93&q=" + Isbn;
         const string product = origin + "/book/show/123.Example";
         const string wrong = origin + "/book/show/456.Other_Edition";
-        const string coverUrl = "https://i.gr-assets.com/fixture.png";
+        const string coverUrl = "https://dryofg8nmyqjw.cloudfront.net/fixture.png";
         var bytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
         const string structured = """
             <script id="__NEXT_DATA__" type="application/json">
@@ -490,8 +497,12 @@ public class JavaScriptExtractorTests
             <div class="BookPageMetadataSection__description">Synopsis</div>
             """;
         var options = Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions());
-        var script = await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory, "provider-fixtures", "goodreads", "extract.js"));
-        var definition = new ExtractorDefinition(new("goodreads", 1, "extract.js", ["metadata", "cover"], [origin], [origin, "https://i.gr-assets.com"]), script, 10);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Directory"] = Path.Combine(AppContext.BaseDirectory, "provider-fixtures"),
+        }).Build();
+        var definition = Assert.Single(ExtractorCatalog.Load(configuration, AppContext.BaseDirectory),
+            item => item.Manifest.Id == "goodreads");
         var correctEdition = true;
         var schemaOnly = false;
         var requests = new System.Collections.Concurrent.ConcurrentQueue<string>();
@@ -501,12 +512,26 @@ public class JavaScriptExtractorTests
             requests.Enqueue(url);
             return url switch
             {
-                search => Html($"""<main><a class="bookTitle" href="{wrong}">Another edition</a><a class="bookTitle" href="{product}">Example</a></main>"""),
+                home => Html("""
+                    <form id="headerSearchForm" action="/search" method="get">
+                      <input type="hidden" name="utf8" value="✓">
+                      <input id="sitesearch_field" name="q">
+                    </form>
+                    """),
+                search => Html("""<main><div id="search-results-region"><a href="/book/show/456.Other_Edition">Another edition</a><a href="/book/show/123.Example">Example</a></div></main>"""),
                 wrong => Html("""<div class="EditionDetails"><dl class="DescListItem"><dt>ISBN</dt><dd>9789895870714</dd></dl></div>"""),
                 product when schemaOnly => Html($$"""
+                    <button aria-label="Book details and editions" disabled>Details</button>
+                    <div class="BookCover"><img src="{{coverUrl}}"></div>
                     <script type="application/ld+json">
                     {"@type":"Book","isbn":"{{Isbn}}","name":"Structured edition","author":{"name":"Jane Doe"},
                      "description":"Structured synopsis","numberOfPages":120,"datePublished":"1988-01-16"}
+                    </script>
+                    <script id="__NEXT_DATA__" type="application/json">
+                    {"props":{"pageProps":{"apolloState":{
+                      "ROOT_QUERY":{"getBookByLegacyId({\"legacyId\":\"123\"})":{"__ref":"Book:1"} },
+                      "Book:1":{"details":{"isbn13":"{{Isbn}}","publisher":"Rocco"} }
+                    } } } }
                     </script>
                     """),
                 coverUrl => new(HttpStatusCode.OK)
@@ -515,7 +540,7 @@ public class JavaScriptExtractorTests
                 },
                 product => Html(description + structured + """
                     <button aria-label="Book details and editions">Details</button>
-                    <div class="BookCover"><img src="https://i.gr-assets.com/fixture.png"></div>
+                    <div class="BookCover"><img src="https://dryofg8nmyqjw.cloudfront.net/fixture.png"></div>
                     <script>
                     document.querySelector('button').addEventListener('click', () => {
                       document.body.insertAdjacentHTML('beforeend',
@@ -535,22 +560,40 @@ public class JavaScriptExtractorTests
         Assert.Equal(new DateTime(1988, 1, 16), actual.PublishedOn);
         Assert.Equal("Synopsis", actual.Metadata[FetchedBook.FetchedBookMetadataSynopsis]);
         Assert.Equal("English", actual.Metadata[FetchedBook.FetchedBookMetadataLanguage]);
-        Assert.Equal([search, wrong, product], requests.Where(url => url != coverUrl).ToArray());
+        Assert.Equal([home, search, wrong, product], requests.Where(url => url != coverUrl).ToArray());
+        requests.Clear();
         var cover = await fetcher.FetchCoverAsync(Isbn, default);
         Assert.True(cover.Success);
         Assert.Equal(bytes, cover.Image);
+        Assert.Equal([home, search, wrong, product], requests.Where(url => url != coverUrl).ToArray());
 
         correctEdition = false;
-        Assert.False((await fetcher.FetchBookAsync(Isbn, default)).Success);
+        var unavailable = await fetcher.FetchBookAsync(Isbn, default);
+        Assert.False(unavailable.Success);
+        Assert.Equal("Could not confirm the requested ISBN in the available editions (HTTP 200)", unavailable.FailureReason);
         Assert.False((await fetcher.FetchCoverAsync(Isbn, default)).Success);
 
         schemaOnly = true;
         var fromSchema = await fetcher.FetchBookAsync(Isbn, default);
         Assert.True(fromSchema.Success);
         Assert.Equal("Structured edition", fromSchema.Title);
+        Assert.Equal("Rocco", fromSchema.PublishedBy);
         Assert.Equal(new[] { "Jane Doe" }, fromSchema.Authors);
         Assert.Equal(new DateTime(1988, 1, 16), fromSchema.PublishedOn);
         Assert.False(fromSchema.Metadata.ContainsKey(FetchedBook.FetchedBookMetadataLanguage));
+        var coverFromSchema = await fetcher.FetchCoverAsync(Isbn, default);
+        Assert.True(coverFromSchema.Success);
+        Assert.Equal(bytes, coverFromSchema.Image);
+
+        var invalidSelector = new ExtractorDefinition(definition.Manifest, """
+            async function extract(host, operation, isbn) {
+                await host.goto("https://www.goodreads.com/", "homepage");
+                await host.click("css=[");
+                return null;
+            }
+            """, 10);
+        await Assert.ThrowsAsync<PlaywrightException>(() =>
+            new JavaScriptExtractorFetcher(invalidSelector, runtime).FetchBookAsync(Isbn, default));
     }
 
     [ExtractorBrowserFact]

@@ -1,3 +1,8 @@
+async function noMatch(host, reason) {
+    await host.report?.(reason);
+    return null;
+}
+
 function* records(value) {
     if (Array.isArray(value)) {
         for (const item of value) yield* records(item);
@@ -70,7 +75,7 @@ const origin = "https://www.bertrand.pt";
 
 async function findProduct(host, isbn) {
     const search = await host.goto(origin + "/pesquisa/" + isbn);
-    if (!search) return null;
+    if (!search) return noMatch(host, "page_unavailable");
 
     let product = null;
     if (isProduct(search)) {
@@ -83,6 +88,7 @@ async function findProduct(host, isbn) {
             const absolute = link.startsWith("/livro/") ? origin + link : link;
             if (isProduct(absolute)) candidates.add(absolute.split(/[?#]/, 1)[0]);
         }
+        if (!candidates.size) return noMatch(host, "no_candidates");
         for (const candidate of [...candidates].slice(0, 10)) {
             const actual = await host.goto(candidate);
             if (!isProduct(actual)) continue;
@@ -93,7 +99,7 @@ async function findProduct(host, isbn) {
             }
         }
     }
-    return product;
+    return product ?? noMatch(host, "edition_not_verified");
 }
 
 async function extract(host, operation, input) {
@@ -102,7 +108,7 @@ async function extract(host, operation, input) {
     if (!product) return null;
     if (operation === "cover") {
         const mode = /^https:\/\/img\.bertrand\.pt\//i.test(product.image ?? "") ? "navigate" : "";
-        if (!product.image || !await host.downloadImage(product.image, mode)) return null;
+        if (!product.image || !await host.downloadImage(product.image, mode)) return noMatch(host, "cover_missing");
     }
     return product.metadata;
 }

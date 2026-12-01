@@ -16,9 +16,13 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
     private static readonly TimeSpan CleanupLimit = TimeSpan.FromSeconds(2);
 
     public Task<ExtractorResult?> RunAsync(ExtractorDefinition definition, string operation, string isbn,
-        CancellationToken cancellationToken) =>
+        CancellationToken cancellationToken, Action<string>? onNoMatch = null) =>
         RunAsync(definition, operation, isbn, (json, session) =>
-            ExtractorResult.Parse(json, isbn, session.Source, session.Cover), cancellationToken);
+        {
+            var result = ExtractorResult.Parse(json, isbn, session.Source, session.Cover);
+            if (result is null) onNoMatch?.Invoke(session.NoMatchReason);
+            return result;
+        }, cancellationToken);
 
     internal Task<AuthorBiographyResult?> RunAuthorAsync(ExtractorDefinition definition, AuthorBiographyInput input,
         CancellationToken cancellationToken) =>
@@ -88,6 +92,7 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
             Proxy = proxy,
             AcceptDownloads = false
         });
+        context.SetDefaultTimeout((float)policy.BrowserTimeout.TotalMilliseconds);
         using var sessionStop = CancellationTokenSource.CreateLinkedTokenSource(token);
         ExtractorSession? session = null;
         IPage? page = null;
@@ -112,6 +117,12 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
             catch (Jint.Runtime.PromiseRejectedException exception) when (session.RequestFailure is { } failure && !token.IsCancellationRequested)
             {
                 throw new HttpRequestException(failure.Message, exception, failure.StatusCode);
+            }
+            catch (Jint.Runtime.PromiseRejectedException) when (!token.IsCancellationRequested &&
+                session.HostFailure is (PlaywrightException or TimeoutException))
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(session.HostFailure!);
+                throw;
             }
             if (session.FatalNetworkFailure is { } fatal)
                 throw fatal;

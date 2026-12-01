@@ -405,7 +405,7 @@ test('a live scan queues a batch and reopens its persisted progress on mobile', 
     imports.unshift({
       ...entry, succeeded: failure ? 0 : 1, failed: failure ? 1 : 0,
       status: failure ? 'completedWithErrors' : 'completed',
-      isbnFailures: failure ? [{ isbn: isbns[0], position: 0, reason: 'No metadata was found.' }] : [],
+      isbnFailures: failure ? [{ isbn: isbns[0], position: 0, reason: 'No metadata was found.\ngoodreads: Upstream did not provide a usable page (HTTP 202)' }] : [],
     })
     return route.fulfill({ status: 202, json: entry })
   })
@@ -433,6 +433,7 @@ test('a live scan queues a batch and reopens its persisted progress on mobile', 
   await expect(dialog.getByText('1 of 2 imported, 1 failed, 0 pending')).toBeVisible()
   await dialog.getByText('Failed ISBNs', { exact: true }).click()
   await expect(dialog.getByText('No metadata was found.')).toBeVisible()
+  await expect(dialog.getByRole('list', { name: 'Extractor attempts' })).toContainText('goodreads: Upstream did not provide a usable page (HTTP 202)')
   expect(imports).toHaveLength(2)
 })
 

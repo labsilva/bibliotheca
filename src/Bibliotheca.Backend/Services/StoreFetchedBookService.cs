@@ -314,7 +314,11 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
         StoreFetchedBookArgs args, 
         CancellationToken cancellationToken)
     {
-        var findPublisherQuery = _dbContext.Publishers.Where(w => w.Name.Equals(args.Book.PublishedBy));
+        var publisherName = args.Book.PublishedBy;
+        if (string.IsNullOrWhiteSpace(publisherName))
+            return;
+
+        var findPublisherQuery = _dbContext.Publishers.Where(w => w.Name.Equals(publisherName));
         var publisherData = await findPublisherQuery.FirstOrDefaultAsync(cancellationToken);
         if (publisherData is not null)
         {
@@ -326,7 +330,7 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
             _logger.LogDebug("Publisher not found, creating");
             var newPublisher = new Publisher
             {
-                Name = args.Book.PublishedBy,
+                Name = publisherName,
             };
             book.Publisher = newPublisher;
             await _dbContext.Publishers.AddAsync(newPublisher, cancellationToken);

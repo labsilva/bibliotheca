@@ -16,7 +16,8 @@ public sealed class AuthorRefreshController(BibliothecaDbContext database) : Con
     public async Task<IActionResult> Get(CancellationToken cancellationToken)
     {
         var now = DateTime.UtcNow;
-        var latest = await database.AuthorRefreshes.AsNoTracking().OrderByDescending(row => row.CreatedAtUtc)
+        var latest = await database.AuthorRefreshes.AsNoTracking()
+            .OrderByDescending(row => row.ActiveSlot == 1).ThenByDescending(row => row.CreatedAtUtc)
             .Select(row => new
             {
                 row.Id, row.CreatedAtUtc, row.CompletedAtUtc,

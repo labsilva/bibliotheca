@@ -8,9 +8,10 @@ export function getBooks(options) {
 
 export async function getBookById(id, signal) {
   const { data } = await api.get('/api/books/' + id, { signal })
+  const coverVersion = data.book.modifiedOn ? '?v=' + encodeURIComponent(data.book.modifiedOn) : ''
   return {
     book: data.book,
-    coverUrl: getApiBase() + '/api/books/' + data.book.bookId + '/cover',
+    coverUrl: getApiBase() + '/api/books/' + data.book.bookId + '/cover' + coverVersion,
     userBook: data.userBook ?? null,
     readingDate: data.readingDate ?? null,
     shelves: data.shelves ?? [],

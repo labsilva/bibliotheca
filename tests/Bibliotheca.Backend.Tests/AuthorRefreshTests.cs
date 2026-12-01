@@ -15,6 +15,40 @@ namespace Bibliotheca.Backend.Tests;
 public class AuthorRefreshTests
 {
     [Fact]
+    public async Task BookImportsQueueEachAuthorOnceAndWaitForCatalogueRefresh()
+    {
+        await using var db = await TestDatabase.CreateDatabaseAsync();
+        var store = new StoreFetchedBookService(db, NullLogger<StoreFetchedBookService>.Instance, NoAuthorPhotoLookup.Instance);
+        foreach (var isbn in new[] { "9780140328721", "9780140328738" })
+        {
+            await store.ExecuteAsync(new StoreFetchedBookArgs
+            {
+                Book = new FetchedBook { Isbn = isbn, Title = "Imported edition", Authors = ["Jane Doe"], PublishedBy = "", Url = "" }
+            });
+        }
+
+        Assert.Equal(2, await db.Books.CountAsync());
+        var job = await db.AuthorRefreshes.AsNoTracking().SingleAsync();
+        Assert.Null(job.ActiveSlot);
+        Assert.Null(job.CompletedAtUtc);
+        Assert.Equal("Jane Doe", (await db.AuthorRefreshItems.SingleAsync()).AuthorName);
+        var catalogue = new CatalogueRefresh { RequestedBy = "fixture" };
+        db.CatalogueRefreshes.Add(catalogue);
+        await db.SaveChangesAsync();
+
+        await using var services = CreateServices(db, NoAuthorPhotoLookup.Instance);
+        var worker = Worker(services);
+        Assert.False(await worker.ProcessNextAsync(default));
+        catalogue.ActiveSlot = null;
+        catalogue.CompletedAtUtc = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        Assert.True(await worker.ProcessNextAsync(default));
+        Assert.False(await worker.ProcessNextAsync(default));
+        Assert.NotNull((await db.AuthorRefreshes.AsNoTracking().SingleAsync()).CompletedAtUtc);
+        Assert.Equal("unchanged", (await db.AuthorRefreshItems.AsNoTracking().SingleAsync()).Status);
+    }
+
+    [Fact]
     public async Task IndividualRefreshQueuesOnlySelectedAuthor()
     {
         await using var db = await TestDatabase.CreateDatabaseAsync();

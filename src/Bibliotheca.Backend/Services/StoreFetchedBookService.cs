@@ -41,19 +41,45 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
             .Include(i => i.Genres)
             .FirstOrDefaultAsync(a => a.Isbn.Equals(args.Book.Isbn), cancellationToken: cancellationToken);
 
-        if(book is null)
+        if (book is null)
         {
             _logger.LogInformation("Creating new book");
             book = await ProcessNewBook(args, cancellationToken);
+            await using var transaction = await _dbContext.Database.BeginTransactionAsync(
+                System.Data.IsolationLevel.Serializable, cancellationToken);
+            await SaveNewBookAsync(book, cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
         }
         else
         {
             _logger.LogInformation("Updating book");
-            book = await ProcessExistingBook(book, args, cancellationToken);
+            await ProcessExistingBook(book, args, cancellationToken);
+            await _dbContext.SaveChangesAsync(cancellationToken);
         }
 
-        await _dbContext.SaveChangesAsync(cancellationToken);
         return new StoreFetchedBookResult { Result = true, BookId = book.BookId };
+    }
+
+    // The caller's transaction commits the new book and its queue entries together.
+    internal async Task SaveNewBookAsync(Book book, CancellationToken cancellationToken)
+    {
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        var authors = book.Authors?.DistinctBy(author => author.AuthorId).ToArray() ?? [];
+        if (authors.Length == 0) return;
+
+        var ids = authors.Select(author => author.AuthorId).ToArray();
+        var pending = await _dbContext.AuthorRefreshItems
+            .Where(item => item.Status == "pending" && item.AuthorRefresh.CompletedAtUtc == null && ids.Contains(item.AuthorId))
+            .Select(item => item.AuthorId).ToArrayAsync(cancellationToken);
+        var items = authors.Where(author => !pending.Contains(author.AuthorId))
+            .Select(author => new AuthorRefreshItem { AuthorId = author.AuthorId, AuthorName = author.AuthorName }).ToArray();
+        if (items.Length == 0) return;
+
+        _dbContext.AuthorRefreshes.Add(new AuthorRefresh
+        {
+            RequestedBy = book.CreatedBy, ActiveSlot = null, Items = items
+        });
+        await _dbContext.SaveChangesAsync(cancellationToken);
     }
 
     public async Task<bool> RefreshExistingAsync(Book book, StoreFetchedBookArgs args, CancellationToken cancellationToken)
@@ -81,7 +107,7 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
         return changed;
     }
 
-    private static bool RefreshCover(Book book, FetchedCover? cover)
+    internal static bool RefreshCover(Book book, FetchedCover? cover)
     {
         if (cover is not { Success: true, Image.Length: > 0 } || string.IsNullOrWhiteSpace(cover.MimeType))
             return false;
@@ -140,26 +166,7 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
         book.LastMetadataRefreshOn = DateTime.Now;
         book.ModifiedOn = DateTime.Now;
         book.PublishedOn = args.Book.PublishedOn;
-        if (args.Cover is not null)
-        {
-            if (book.BookCover is not null)
-            {
-                book.BookCover = new BookCover
-                {
-                    Cover = args.Cover.Image,
-                    MimeType = args.Cover.MimeType,
-                };
-                var externalLinkBookCover = book.ExternalLinks.FirstOrDefault(a => a.Notes.Equals("Book cover"));
-                if (externalLinkBookCover is not null)
-                {
-                    externalLinkBookCover.Url = args.Cover.Url;
-                }
-                else
-                {
-                    book.ExternalLinks.Add(new BookExternalLinks { Url = args.Cover.Url, Notes = "Book cover" });
-                }
-            }
-        }
+        RefreshCover(book, args.Cover);
         book.AdditionalData = args.Book.Metadata;
         
         await ProcessAuthorsAsync(book, args, cancellationToken);
@@ -186,15 +193,7 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
             PublishedOn = args.Book.PublishedOn,
         };
 
-        if (args.Cover != null)
-        {
-            book.BookCover = new BookCover
-            {
-                Cover = args.Cover.Image,
-                MimeType = args.Cover.MimeType
-            };
-            book.ExternalLinks.Add(new BookExternalLinks { Url = args.Cover.Url, Notes = "Book cover" });
-        }
+        RefreshCover(book, args.Cover);
 
         book.ExternalLinks.Add(new BookExternalLinks { Url = args.Book.Url, Notes = "Metadata fetched from" });
         book.AdditionalData = args.Book.Metadata;

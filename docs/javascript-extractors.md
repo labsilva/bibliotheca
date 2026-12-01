@@ -58,6 +58,18 @@ The manifest declares the provider's request pacing with and without a contact.
 `host.isbn(value)` normalizes an ISBN and `host.fail(status)` reports an
 upstream failure.
 
+## Covers from external edition imports
+
+When importing a new book from an external edition, the importer tries the
+selected edition's cover URL using the provider's approved resource origins.
+If that download fails and the edition has a valid ISBN, the normal ISBN
+cover providers are tried. An edition can still be imported if no cover is
+available.
+
+The image hosts in the bundled manifests are available by default. When
+setting an explicit resource-origin override, include the image host for
+the provider if covers from that host should be downloaded.
+
 ## Author biographies
 
 The `authorBiography` operation receives a name and up to three known editions.

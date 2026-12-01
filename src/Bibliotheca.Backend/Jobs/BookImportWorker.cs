@@ -1,4 +1,5 @@
 using Bibliotheca.Backend.Data;
+using Bibliotheca.Backend.Extractors;
 using Bibliotheca.Backend.Services;
 using Microsoft.EntityFrameworkCore;
 
@@ -72,6 +73,10 @@ public sealed class BookImportWorker(
             else
             {
                 var store = scope.ServiceProvider.GetRequiredService<StoreExternalEdition>();
+                var cover = await store.FindBookAsync(import.EditionProviderId!, edition.ExternalId, edition.Isbn, cancellationToken) is null
+                    ? await scope.ServiceProvider.GetRequiredService<ExternalEditionCover>()
+                        .FetchAsync(import.EditionProviderId!, edition, cancellationToken)
+                    : null;
                 await using var transaction = await database.Database.BeginTransactionAsync(
                     System.Data.IsolationLevel.Serializable, cancellationToken);
                 await database.Entry(import).ReloadAsync(cancellationToken);
@@ -81,8 +86,7 @@ public sealed class BookImportWorker(
                 if (import.ShelfId.HasValue && shelf is null)
                     throw new InvalidOperationException("The destination shelf no longer exists.");
 
-                var stored = await store.StoreAsync(import.EditionProviderId!, edition, shelf, cancellationToken);
-                await database.SaveChangesAsync(cancellationToken);
+                var stored = await store.StoreAsync(import.EditionProviderId!, edition, cover, shelf, cancellationToken);
                 import.ResultBookId = stored.BookId;
                 import.Succeeded++;
                 import.CompletedAtUtc = DateTime.UtcNow;

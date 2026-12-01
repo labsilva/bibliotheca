@@ -26,13 +26,14 @@ public sealed class StoreExternalEdition(BibliothecaDbContext database, StoreFet
     }
 
     internal async Task<Book> StoreAsync(
-        string providerId, ExternalEdition edition, Shelve? shelf, CancellationToken cancellationToken)
+        string providerId, ExternalEdition edition, FetchedCover? cover, Shelve? shelf, CancellationToken cancellationToken)
     {
         var book = await FindBookAsync(providerId, edition.ExternalId, edition.Isbn, cancellationToken);
+        var isNew = book is null;
         if (book is null)
         {
-            book = await store.ProcessNewBook(new StoreFetchedBookArgs { Book = edition.ToFetchedBook() }, cancellationToken);
-            if (!string.IsNullOrWhiteSpace(edition.CoverUrl))
+            book = await store.ProcessNewBook(new StoreFetchedBookArgs { Book = edition.ToFetchedBook(), Cover = cover }, cancellationToken);
+            if (cover is null && !string.IsNullOrWhiteSpace(edition.CoverUrl))
                 book.ExternalLinks.Add(new BookExternalLinks { Url = edition.CoverUrl, Notes = "External edition cover" });
         }
         else if (edition.Details is { HasStructuredAuthors: true, Authors.Length: > 0 } details)
@@ -43,6 +44,8 @@ public sealed class StoreExternalEdition(BibliothecaDbContext database, StoreFet
         }
 
         await LinkAsync(providerId, edition.ExternalId, book, shelf, cancellationToken);
+        if (isNew)
+            await store.SaveNewBookAsync(book, cancellationToken);
         return book;
     }
 

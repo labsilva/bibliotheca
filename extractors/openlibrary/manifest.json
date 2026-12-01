@@ -12,6 +12,9 @@
     "https://openlibrary.org",
     "https://en.wikipedia.org"
   ],
+  "optionalResourceOrigins": [
+    "https://covers.openlibrary.org"
+  ],
   "api": {
     "providerId": "openLibrary",
     "name": "Open Library",

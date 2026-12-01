@@ -42,6 +42,9 @@ internal static class ExtractorRegistration
             executionPolicy: provider.GetRequiredService<ExtractorExecutionPolicy>(),
             environment: provider.GetService<IHostEnvironment>()));
         services.AddSingleton<ExtractorFactory>();
+        services.AddHttpClient(ExternalEditionCover.ClientName)
+            .ConfigurePrimaryHttpMessageHandler(ExtractorTransport.CreateHandler).RemoveAllLoggers();
+        services.AddScoped<ExternalEditionCover>();
         foreach (var definition in definitions) services.AddSingleton(definition);
         foreach (var definition in definitions.Where(definition => definition.Manifest.NavigationOrigins.Length > 0))
         {

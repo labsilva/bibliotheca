@@ -1,4 +1,5 @@
-﻿using Bibliotheca.Backend.Data;
+﻿using Bibliotheca.Backend.Authorization;
+using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -31,6 +32,7 @@ public class AuthorsController : Controller
     [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
     public async Task<IActionResult> DetailsAsync(
         [FromServices] BibliothecaDbContext dbContext,
+        [FromServices] IAuthorizationService authorization,
         int id,
         CancellationToken cancellationToken,
         [FromQuery] int? page = null,
@@ -57,8 +59,22 @@ public class AuthorsController : Controller
             BiographySourceUrl = author.BiographySourceUrl,
             Books = books,
             BooksTotal = total,
+            CanManage = (await authorization.AuthorizeAsync(User, null, CataloguePolicies.Manage)).Succeeded,
         };
         return Ok(data);
+    }
+
+    [HttpDelete("{id:int}")]
+    [Authorize(Policy = CataloguePolicies.Manage)]
+    public async Task<IActionResult> DeleteAsync(
+        [FromServices] BibliothecaDbContext dbContext,
+        int id,
+        CancellationToken cancellationToken)
+    {
+        // The AuthorBook join rows cascade from Author. Books and libraries are preserved.
+        var deleted = await dbContext.Authors.Where(author => author.AuthorId == id)
+            .ExecuteDeleteAsync(cancellationToken);
+        return deleted == 0 ? NotFound() : NoContent();
     }
 }
 

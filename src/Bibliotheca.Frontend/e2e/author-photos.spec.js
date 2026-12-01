@@ -13,9 +13,16 @@ for (const width of [1280, 390]) {
         expires_at: Math.floor(Date.now() / 1000) + 3600,
       }))
     }, baseURL)
-    await page.route('**/api/authors/*', route => route.fulfill({
-      json: { id: 42, name: 'Roald Dahl', photoUrl, biography: 'A biography of Roald Dahl.', biographySourceUrl: 'https://en.wikipedia.org/?curid=42', books: [] },
+    let deleted = false
+    const canManage = width === 390
+    await page.route('**/api/authors/42?*', route => route.fulfill({
+      json: { id: 42, name: 'Roald Dahl', photoUrl, biography: 'A biography of Roald Dahl.', biographySourceUrl: 'https://en.wikipedia.org/?curid=42', canManage, books: [] },
     }))
+    await page.route('**/api/authors/42', route => {
+      expect(route.request().method()).toBe('DELETE')
+      deleted = true
+      return route.fulfill({ status: 204 })
+    })
     let photoAvailable = true
     await page.route('https://covers.openlibrary.org/a/id/*', route => photoAvailable
       ? route.fulfill({ contentType: 'image/png', body: testImage })
@@ -40,5 +47,22 @@ for (const width of [1280, 390]) {
     expect(fallbackSize.width).toBe(loadedSize.width)
     expect(fallbackSize.height).toBe(loadedSize.height)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+
+    const deleteAction = page.getByRole('button', { name: 'Delete author' })
+    if (canManage) {
+      await expect(page.getByRole('button', { name: 'Refresh metadata' })).toBeVisible()
+      await deleteAction.click()
+      const confirmation = page.getByRole('dialog', { name: 'Delete this author?' })
+      await confirmation.getByRole('button', { name: 'Cancel' }).click()
+      expect(deleted).toBe(false)
+      await deleteAction.click()
+      await confirmation.getByRole('button', { name: 'Delete', exact: true }).click()
+    } else {
+      await expect(deleteAction).toBeHidden()
+      await expect(page.getByRole('button', { name: 'Refresh metadata' })).toBeHidden()
+      await page.getByRole('link', { name: 'Back to authors' }).click()
+    }
+    await expect(page).toHaveURL(/\/authors$/)
+    expect(deleted).toBe(canManage)
   })
 }

@@ -152,7 +152,7 @@ it('attributes a Wook biography to its author page', async () => {
 it('refreshes only the current author and reloads the profile', async () => {
   api.get.mockImplementation(async url => url.startsWith('/api/author-refresh/')
     ? { data: { completedAtUtc: '2026-01-01', items: [{ status: 'updated' }] } }
-    : { data: { id: 7, name: 'Writer', biography: 'Updated', books: [] } })
+    : { data: { id: 7, name: 'Writer', biography: 'Updated', canManage: true, books: [] } })
   api.post.mockResolvedValueOnce({ data: { id: 'job' } })
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/authors/:id', component: AuthorDetails }] })
   await router.push('/authors/7')
@@ -164,4 +164,5 @@ it('refreshes only the current author and reloads the profile', async () => {
   expect(api.get).toHaveBeenCalledWith('/api/author-refresh/job', expect.any(Object))
   expect(api.get.mock.calls.filter(([url]) => url.startsWith('/api/authors/7'))).toHaveLength(2)
   expect(wrapper.get('.summary').text()).toBe('Updated')
+  expect(wrapper.get('[role="status"]').text()).toBe('Author metadata refreshed.')
 })

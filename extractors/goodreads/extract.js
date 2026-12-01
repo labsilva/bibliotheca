@@ -79,8 +79,9 @@ async function matchingIsbn(host, isbn, operation) {
 }
 
 async function searchFromHomepage(host, isbn) {
-    // Older runtimes can still load this package using the direct search URL.
-    if (!host.submit) return host.goto(origin + "/search?query=" + isbn);
+    // Goodreads requires the browser to open the homepage first and submit the ISBN
+    // through its search form. Follow the returned edition links to the book details
+    // page and verify the edition ISBN before reading metadata or downloading its cover.
     const field = "#sitesearch_field";
     if (!await host.goto(origin + "/", "homepage") || !(await host.attribute(field, "id")).length) return null;
     await host.fill(field, isbn);
@@ -89,10 +90,11 @@ async function searchFromHomepage(host, isbn) {
 
 async function findBook(host, isbn, operation) {
     const search = await searchFromHomepage(host, isbn);
+    if (!search) return noMatch(host, "page_unavailable");
     if (bookAddress(search) && await matchingIsbn(host, isbn, operation)) return { editionUrl: search, isbn };
 
     let candidates = [];
-    if (search && !bookAddress(search)) {
+    if (!bookAddress(search)) {
         const links = await host.attribute("main a.bookTitle[href], #searchResults a.bookTitle[href], a.bookTitle[href], #search-results-region a[href^='/book/show/'], [aria-label='Search results'] a[href^='/book/show/']", "href");
         candidates = [...new Set(links.map(bookAddress).filter(Boolean))].slice(0, 5);
         for (const candidate of candidates) {
@@ -101,11 +103,11 @@ async function findBook(host, isbn, operation) {
         }
     }
 
-    // The ISBN endpoint can resolve an edition even when search offers no usable links.
+    // Try the ISBN endpoint only after the form search yielded no verified edition.
     const direct = await host.goto(origin + "/book/isbn/" + isbn, "isbn-fallback");
     if (bookAddress(direct) && await matchingIsbn(host, isbn, operation)) return { editionUrl: direct, isbn };
     if (bookAddress(search) || candidates.length || bookAddress(direct)) return noMatch(host, "edition_not_verified");
-    return noMatch(host, search ? "no_candidates" : "page_unavailable");
+    return noMatch(host, "no_candidates");
 }
 
 async function readDetail(host, label) {

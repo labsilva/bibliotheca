@@ -560,9 +560,11 @@ public class JavaScriptExtractorTests
         Assert.Equal("Synopsis", actual.Metadata[FetchedBook.FetchedBookMetadataSynopsis]);
         Assert.Equal("English", actual.Metadata[FetchedBook.FetchedBookMetadataLanguage]);
         Assert.Equal([home, search, wrong, product], requests.Where(url => url != coverUrl).ToArray());
+        requests.Clear();
         var cover = await fetcher.FetchCoverAsync(Isbn, default);
         Assert.True(cover.Success);
         Assert.Equal(bytes, cover.Image);
+        Assert.Equal([home, search, wrong, product], requests.Where(url => url != coverUrl).ToArray());
 
         correctEdition = false;
         var unavailable = await fetcher.FetchBookAsync(Isbn, default);

@@ -526,6 +526,12 @@ public class JavaScriptExtractorTests
                     {"@type":"Book","isbn":"{{Isbn}}","name":"Structured edition","author":{"name":"Jane Doe"},
                      "description":"Structured synopsis","numberOfPages":120,"datePublished":"1988-01-16"}
                     </script>
+                    <script id="__NEXT_DATA__" type="application/json">
+                    {"props":{"pageProps":{"apolloState":{
+                      "ROOT_QUERY":{"getBookByLegacyId({\"legacyId\":\"123\"})":{"__ref":"Book:1"} },
+                      "Book:1":{"details":{"isbn13":"{{Isbn}}","publisher":"Rocco"} }
+                    } } } }
+                    </script>
                     """),
                 coverUrl => new(HttpStatusCode.OK)
                 {
@@ -568,6 +574,7 @@ public class JavaScriptExtractorTests
         var fromSchema = await fetcher.FetchBookAsync(Isbn, default);
         Assert.True(fromSchema.Success);
         Assert.Equal("Structured edition", fromSchema.Title);
+        Assert.Equal("Rocco", fromSchema.PublishedBy);
         Assert.Equal(new[] { "Jane Doe" }, fromSchema.Authors);
         Assert.Equal(new DateTime(1988, 1, 16), fromSchema.PublishedOn);
         Assert.False(fromSchema.Metadata.ContainsKey(FetchedBook.FetchedBookMetadataLanguage));

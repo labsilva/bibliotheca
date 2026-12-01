@@ -544,11 +544,11 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
         await using var services = new ServiceCollection().AddLogging().AddOptions()
             .AddSingleton<IConfiguration>(configuration).AddExtractors(configuration, AppContext.BaseDirectory).BuildServiceProvider();
 
-        Assert.Equal(["amazon", "bertrand", "goodreads", "googlebooks", "hardcover", "isbndb", "openlibrary", "wook"],
+        Assert.Equal(["abebooks", "amazon", "bertrand", "goodreads", "googlebooks", "hardcover", "isbndb", "openlibrary", "wook"],
             services.GetServices<ExtractorDefinition>().Select(item => item.Manifest.Id).Order(StringComparer.Ordinal));
-        Assert.Equal(["bertrand", "goodreads", "wook"],
+        Assert.Equal(["abebooks", "bertrand", "goodreads", "wook"],
             services.GetServices<IBookFetcher>().Cast<JavaScriptExtractorFetcher>().Select(item => item.Id).Order(StringComparer.Ordinal));
-        Assert.Equal(["amazon", "bertrand", "goodreads", "isbndb", "wook"],
+        Assert.Equal(["abebooks", "amazon", "bertrand", "goodreads", "isbndb", "wook"],
             services.GetServices<ICoverFetcher>().Cast<JavaScriptExtractorFetcher>().Select(item => item.Id).Order(StringComparer.Ordinal));
         Assert.Equal(["bertrand", "goodreads", "wook"],
             services.GetServices<IAuthorBiographyLookup>().Select(item => item.Id).Order(StringComparer.Ordinal));

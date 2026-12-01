@@ -78,8 +78,14 @@ async function install(name, ref) {
   return target
 }
 
+const composeFilename = 'docker-compose.app.yml'
+
+function composeMount(name) {
+  return `./extractors/${name}:/app/bundled-extractors/${name}:ro`
+}
+
 async function configureCompose(name) {
-  const filename = 'docker-compose.app.yml'
+  const filename = composeFilename
   const info = await installedPackage(filename)
   if (!info?.isFile()) throw new Error(`${filename} must be a local file`)
 
@@ -97,7 +103,7 @@ async function configureCompose(name) {
   }
 
   const destination = `/app/bundled-extractors/${name}`
-  const mount = `      - ./extractors/${name}:${destination}:ro`
+  const mount = `      - ${composeMount(name)}`
   const nextKey = lines.findIndex((line, index) => index > volumes && /^ {0,4}[^\s#]/.test(line))
   const entries = lines.slice(volumes + 1, nextKey < 0 ? undefined : nextKey)
   if (entries.some(line => line.trimEnd() === mount)) {
@@ -125,7 +131,7 @@ async function configureCompose(name) {
 async function main() {
   const { values, positionals } = parseArgs({
     options: {
-      ref: { type: 'string', default: 'master' },
+      ref: { type: 'string' },
       compose: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' }
     },
@@ -139,21 +145,33 @@ async function main() {
   if (positionals.length !== 1 || !/^[a-z][a-z0-9-]{0,63}$/.test(name) || /[^a-z0-9-]/.test(name)) {
     throw new Error('Specify one valid extractor ID.')
   }
-  if (!values.ref || values.ref === '.' || values.ref === '..') throw new Error('Specify a valid Git ref.')
-  const target = await install(name, values.ref)
-  console.log(`Installed ${name} from ${values.ref} in ${target}`)
-
-  if (values.compose) {
-    await configureCompose(name)
-  } else if (process.stdin.isTTY && await installedPackage('docker-compose.app.yml')) {
-    const prompt = createInterface({ input: process.stdin, output: process.stdout })
-    let answer
-    try {
-      answer = await prompt.question('Add the extractor mount to docker-compose.app.yml? [y/N] ')
-    } finally {
-      prompt.close()
+  const prompt = process.stdin.isTTY
+    ? createInterface({ input: process.stdin, output: process.stdout })
+    : null
+  try {
+    let ref = values.ref
+    if (ref === undefined && prompt) {
+      ref = (await prompt.question('Download from master (stable), development (testing), or another branch, tag or commit [master]: ')).trim()
+      if (!ref) ref = 'master'
     }
-    if (/^(y|yes|s|sim)$/i.test(answer.trim())) await configureCompose(name)
+    ref ??= 'master'
+    if (!ref || ref === '.' || ref === '..') throw new Error('Specify a valid Git ref.')
+
+    const target = await install(name, ref)
+    console.log(`Installed ${name} from ${ref} in ${target}`)
+
+    if (values.compose) {
+      await configureCompose(name)
+    } else if (prompt && await installedPackage(composeFilename)) {
+      const answer = await prompt.question(`Add the extractor mount to ${composeFilename}? [y/N] `)
+      if (/^(y|yes|s|sim)$/i.test(answer.trim())) {
+        await configureCompose(name)
+      } else {
+        console.log(`In ${composeFilename}, add this under services.bibliotheca.volumes if it is missing:\n      - ${composeMount(name)}`)
+      }
+    }
+  } finally {
+    prompt?.close()
   }
 }
 

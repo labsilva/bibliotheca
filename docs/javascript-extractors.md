@@ -134,16 +134,27 @@ and restart the API.
 From the directory containing `docker-compose.app.yml`, download and run the
 installer with Node.js 22 or later. It writes the named package to
 `./extractors/<name>/`. Pass `--ref` with a branch, tag or commit to select
-a version, including when restoring an earlier release.
+a version, including when restoring an earlier release. Without `--ref`, an
+interactive run prompts for `master` (stable), `development` (testing) or
+another Git reference. Press Enter to accept `master`, which is also the
+default for non-interactive runs.
 
 ```sh
 curl -fsSLo install-extractor.mjs https://raw.githubusercontent.com/labsilva/bibliotheca/master/scripts/install-extractor.mjs
 node install-extractor.mjs abebooks
 ```
 
+On a host without Node.js, run the downloaded script with Docker and keep
+`-it` enabled for the prompts.
+
+```sh
+docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work node:22-alpine node install-extractor.mjs abebooks
+```
+
 When the installer asks to update `docker-compose.app.yml`, answer yes to add
 the read-only mount under `services.bibliotheca.volumes`. Pass `--compose` to
-approve the update in a non-interactive shell. For a customized Compose file
+approve the update in a non-interactive shell. If you decline, the installer
+prints the mount for you to add manually. For a customized Compose file
 that the installer cannot edit, add the mount to that list manually.
 
 ```yaml

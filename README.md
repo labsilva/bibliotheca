@@ -67,6 +67,7 @@ bootstrap code and set `Authorization.AdministratorUserIds` and
 to sign in again. See [account roles](docs/deployment.md#account-roles).
 
 ## Documentation
+- [Tools and command-line guides](tools/README.md)
 
 - [Deployment, troubleshooting, upgrades, and source builds](docs/deployment.md)
 - [Certificates](docs/certificates.md)

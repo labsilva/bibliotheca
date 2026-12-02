@@ -1,6 +1,14 @@
 #!/bin/sh
 set -eu
 
+case "${1:-}" in
+    --help|-h) printf 'Usage: sh create-oidc-certificates.sh [CERT_DIR]\n'; exit 0 ;;
+esac
+if [ "$#" -gt 1 ]; then
+    printf 'Usage: sh create-oidc-certificates.sh [CERT_DIR]\n' >&2
+    exit 2
+fi
+
 # Run from the deployment directory, or pass the certificate directory.
 cert_dir=${1:-cert}
 umask 077

@@ -11,3 +11,5 @@ verify the remote commit. Follow an explicit request to keep the work local.
 Use `$bibliotheca-issues` to read the GitHub backlog or an issue with gh. Use `$bibliotheca-deliver` to develop and validate a selected issue and carry out authorized GitHub delivery. For .NET work, consult the relevant official skills under `.agents/skills`. The [agent guide](docs/agent-guide.md) lists when to use them.
 
 Use `$bibliotheca-prototype` to build a runnable experiment and test feasibility. Use `$bibliotheca-engineer` to turn a prototype into a maintained feature that fits the existing architecture.
+
+Follow the [tool authoring guide](tools/README.md#authoring-tools) when adding or changing distributed tools.

@@ -290,7 +290,7 @@ The production API uses two separate certificates to sign and encrypt OIDC
 tokens. These certificates are independent of the TLS certificates above and
 are required when a reverse proxy terminates TLS as well.
 
-Copy `create-oidc-certificates.sh` from the repository root to the deployment
+Copy `tools/create-oidc-certificates/create-oidc-certificates.sh` to the deployment
 directory on the Raspberry Pi and run it there with OpenSSL installed:
 
 ```sh

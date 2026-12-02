@@ -48,42 +48,50 @@ public class UserRegistrationService : IServiceExecutor<UserRegistrationServiceA
         {
             return UserRegistrationServiceResult.AlreadyUsedInviteCodeResult;
         }
-        var user = await _context
-            .Users
-            .AsNoTracking()
-            .FirstOrDefaultAsync(f => f.Name.Equals(args.Username), cancellationToken);
+        var result = await AddUserAsync(args, cancellationToken);
+        if (!result.Success) return result;
+        if (inviteCode is not null) inviteCode.Used = true;
+        await _context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return result;
+    }
 
-        // Check if there's a user with the same username
-        if(user is not null)
-        {
+    internal async Task<UserRegistrationServiceResult> CreateFromConsoleAsync(
+        UserRegistrationServiceArgs args, bool firstOnly, CancellationToken token)
+    {
+        await using var transaction = await _context.Database.BeginTransactionAsync(IsolationLevel.Serializable, token);
+        if (firstOnly && await _context.Users.AnyAsync(token))
+            return new(false, "The database already contains users.");
+
+        var result = await AddUserAsync(args, token);
+        if (!result.Success) return result;
+        await _context.SaveChangesAsync(token);
+        await transaction.CommitAsync(token);
+        return result;
+    }
+
+    private async Task<UserRegistrationServiceResult> AddUserAsync(UserRegistrationServiceArgs args, CancellationToken token)
+    {
+        if (await _context.Users.AnyAsync(user => user.Name == args.Username, token))
             return UserRegistrationServiceResult.DuplicatedUsername;
-        }
 
-        user = new User
+        var user = new User
         {
             Email = args.Email,
             FullName = args.Name,
             Name = args.Username,
             Password = string.Empty,
             Settings = "{}",
-            Shelves = new List<Shelve>(),
+            Shelves = [],
         };
         user.Password = _passwordHasher.HashPassword(user, args.Password);
-
-        var shelve = new Shelve
+        user.Shelves.Add(new Shelve
         {
-            ShelveId = (await _context.Shelves.CountAsync(cancellationToken)) + 1,
+            ShelveId = await _context.Shelves.CountAsync(token) + 1,
             ShelveName = "Favorites",
             User = user,
-        };
-        user.Shelves.Add(shelve);
-
-        if (inviteCode is not null)
-            inviteCode.Used = true;
-        await _context.Users.AddAsync(user, cancellationToken);
-        await _context.SaveChangesAsync(cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
-
+        });
+        _context.Users.Add(user);
         return UserRegistrationServiceResult.SuccessResult;
     }
 

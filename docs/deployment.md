@@ -64,6 +64,10 @@ For an existing integrated deployment, use the
 
 ## Account roles
 
+On builds that include the users CLI, you can create the first account or
+reset a password from the deployment terminal. See
+[Manage users](../tools/users/README.md). The web bootstrap remains available.
+
 Read `Authentication.BootstrapCode` as the deployment owner and enter it
 in the first user's registration invite field. Remove it from `appsettings.json`
 as soon as registration succeeds, or before starting with a restored database.

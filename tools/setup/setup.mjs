@@ -13,7 +13,7 @@ import { configuration } from '../../docker/app/configure.mjs'
 const root = new URL('../../', import.meta.url)
 const template = name => readFile(new URL('docker/app/' + name, root), 'utf8')
 const imagePattern = /^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/
-const usage = 'Usage: node tools/setup/setup.mjs [--image SETUP_IMAGE] [--deployment-image IMAGE]'
+const usage = 'Usage: node tools/setup/setup.mjs [--image SETUP_IMAGE] [--deployment-image IMAGE] [--bootstrap-user]'
 const args = options()
 const imageReference = args.image
 const imageSetup = imageReference !== undefined
@@ -57,6 +57,7 @@ function options() {
     const { values } = parseArgs({ options: {
       image: { type: 'string' },
       'deployment-image': { type: 'string' },
+      'bootstrap-user': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     } })
     if (values.help) {
@@ -66,6 +67,8 @@ function options() {
     for (const value of [values.image, values['deployment-image']]) {
       if (value !== undefined && !imagePattern.test(value)) throw new Error('Invalid Docker image reference.')
     }
+    if (values['bootstrap-user'] && (values.image !== undefined || !stdin.isTTY))
+      throw new Error('--bootstrap-user requires running setup from a checkout in the host terminal.')
     return values
   } catch (error) {
     console.error(error.message)
@@ -100,7 +103,7 @@ async function selectImage() {
   choices.push({ label: 'Enter an image reference manually' })
   console.log('Choose the Docker image to deploy.')
   choices.forEach((choice, index) => console.log(`  ${index + 1}. ${choice.label}`))
-  const defaultChoice = String(stable < 0 ? choices.length - 1 : stable + 1)
+  const defaultChoice = String(stable < 0 || args['bootstrap-user'] ? choices.length - 1 : stable + 1)
   const answer = await ask('Image choice', defaultChoice,
     value => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= choices.length)
   const choice = choices[Number(answer) - 1]
@@ -136,7 +139,18 @@ async function setup() {
     throw error
   }
   try {
-    await generate()
+    const build = await generate()
+    if (args['bootstrap-user']) {
+      input.close()
+      const compose = ['compose', '-f', composeName]
+      const run = command => {
+        const result = spawnSync('docker', [...compose, ...command], { cwd: deployment, stdio: 'inherit' })
+        if (result.error || result.status !== 0)
+          throw new Error('The deployment files are ready. Finish startup and first-user creation using the commands above.')
+      }
+      run(['up', '-d', build ? '--build' : '--no-build', '--wait'])
+      run(['exec', '-w', '/app', 'bibliotheca', 'dotnet', 'Bibliotheca.Backend.dll', 'users', 'create', '--first-only'])
+    }
   } finally {
     await rmdir(lock)
   }
@@ -256,8 +270,11 @@ async function generate() {
   else console.log('Configure the proxy to forward to the published HTTP port with the public Host and HTTPS forwarding headers.')
   if (build) console.log('Build the local image with docker compose -f ' + composeName + ' build bibliotheca.')
   console.log('Start with docker compose -f ' + composeName + ' up -d' + (build ? '.' : ' --no-build.'))
-  console.log('Read Authentication.BootstrapCode in appsettings.json as the setup user. Remove it after first registration.')
+  console.log('For images with the users CLI, create the first user after the API starts:')
+  console.log('  docker compose -f ' + composeName + ' exec -w /app bibliotheca dotnet Bibliotheca.Backend.dll users create --first-only')
+  console.log('Alternatively, use Authentication.BootstrapCode in appsettings.json to register in the browser. Remove it after registration.')
   console.log('Assign the administrator ID as described in docs/deployment.md.')
+  return build
 }
 
 const input = createInterface({ input: stdin, crlfDelay: Infinity })

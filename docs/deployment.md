@@ -10,7 +10,11 @@ desktop environment.
 
 The [quick start](../README.md#quick-start) uses the integrated image to run
 setup against a bind-mounted deployment directory. Use a tag that includes
-setup and keep the image reference the same for generation and runtime.
+setup. With a setup image that supports release selection, the reference that
+starts setup is also the fallback when the release lookup is unavailable.
+The menu selects the runtime image, which can differ from the setup image.
+Pass `--deployment-image IMAGE` after the setup image reference to select it
+explicitly without the release menu.
 The generated Compose file refers to the published image and needs no source
 checkout, host Node.js, or host OpenSSL. The setup process runs with the
 non-root UID and GID supplied by `docker run --user` and records them in

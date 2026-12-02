@@ -30,3 +30,16 @@
   raw download URLs. The extractor installer and certificate script have
   standalone compatibility copies. Update both copies together and run the
   CI parity checks before publishing.
+
+## Updating tool documentation
+
+When a tool update changes how people install, invoke or operate it, update
+its `tools/<name>/README.md` in the same change. Check prerequisites, arguments,
+defaults, examples, exit codes, side effects and troubleshooting against the
+updated tool. Update this index when a tool is added, renamed or removed, or
+when its listed purpose or requirements change.
+
+If the tool has a [wiki guide](https://github.com/labsilva/bibliotheca/wiki/Tools),
+apply the same documentation changes there when the documented version is
+available. Label examples for testing versions explicitly. Check that the
+download links and commands refer to the branch, tag or commit they describe.

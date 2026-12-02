@@ -9,6 +9,8 @@ const status = ref(null)
 const busy = ref(false)
 const error = ref('')
 const notice = ref('')
+const showRestore = ref(false)
+const restoreDownload = 'curl -fSLo restore-database.sh https://raw.githubusercontent.com/labsilva/bibliotheca/development/tools/restore-database/restore-database.sh'
 const settings = reactive({
   automatic: false,
   intervalMinutes: 1440,
@@ -95,6 +97,22 @@ const size = bytes => bytes >= 1024 * 1024
     <div class="actions">
       <button type="button" :disabled="busy" @click="backUpNow">Back up now</button>
       <button type="button" :disabled="busy" @click="refresh">Refresh list</button>
+      <button type="button" :aria-expanded="showRestore" aria-controls="restore-instructions"
+              @click="showRestore = !showRestore">Restore</button>
+    </div>
+
+    <div v-if="showRestore" id="restore-instructions">
+      <h3>Restore a database backup</h3>
+      <p>Run these commands on the Docker host, from the directory containing your Compose file.
+        The API will stop during the restore. Docker runs Node for you.</p>
+      <ol>
+        <li>Download the restore script. <code>{{ restoreDownload }}</code></li>
+        <li>List the available copies. <code>bash restore-database.sh --list</code></li>
+        <li>Replace BACKUP_NAME with the filename, then follow the confirmation prompt.
+          <code>bash restore-database.sh --backup BACKUP_NAME</code></li>
+      </ol>
+      <p>Use <code>--compose FILE</code> for a different Compose filename or
+        <code>--backup-dir NAME</code> if your backups use a different subdirectory.</p>
     </div>
 
     <template v-if="status">
@@ -125,4 +143,6 @@ button { justify-self: start; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: 1rem; }
 li { display: flex; flex-wrap: wrap; gap: .25rem .75rem; }
 small { flex-basis: 100%; overflow-wrap: anywhere; }
+#restore-instructions li { display: list-item; margin-block: .5rem; }
+#restore-instructions li code { display: block; overflow-wrap: anywhere; }
 </style>

@@ -97,6 +97,10 @@ Use a single directory name containing letters, digits, hyphens or underscores.
 Rotation removes the oldest completed copies after a successful backup and
 can be enabled independently of scheduling.
 
+To restore a copy on an integrated Compose deployment, follow the instructions
+under **Settings → Backup & restore → Restore** or see the
+[host-side restore tool](tools/restore-database/README.md).
+
 ### Backend logs
 
 The API writes redacted logs to the console and to UTF-8 text files (one JSON

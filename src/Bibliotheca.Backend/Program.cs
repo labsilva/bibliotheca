@@ -1,4 +1,5 @@
 using Bibliotheca.Backend.Authorization;
+using Bibliotheca.Backend.Backups;
 using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Extractors;
 using Microsoft.AspNetCore.Authorization;
@@ -263,6 +264,8 @@ public class Program
         builder.Services.AddHostedService<AuthorDuplicateScanWorker>();
         builder.Services.AddHostedService<AuthorRefreshWorker>();
         builder.Services.AddHostedService<FetcherDiagnosticsCleanup>();
+        builder.Services.AddSingleton<DatabaseBackupStore>();
+        builder.Services.AddHostedService<DatabaseBackupWorker>();
 
         // Data
         builder.Services.AddDbContext<BibliothecaDbContext>((sp, options) =>

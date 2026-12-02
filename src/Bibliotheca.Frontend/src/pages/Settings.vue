@@ -107,11 +107,7 @@
 
           <AuthorDuplicateSettings v-else-if="activeCategory === 'cleanup'" />
 
-          <template v-else-if="activeCategory === 'backup'">
-            <SettingsSection title="Database backup">
-              <p>Backup and restore are currently unavailable in the app.</p>
-            </SettingsSection>
-          </template>
+          <DatabaseBackups v-else-if="activeCategory === 'backup' && canInvite" />
 
           <BackendLogs v-else-if="activeCategory === 'logs' && canInvite" />
 
@@ -152,6 +148,7 @@ import ExternalProviderSettings from '@/components/settings/ExternalProviderSett
 import CatalogueRefreshSettings from '@/components/settings/CatalogueRefreshSettings.vue'
 import AuthorRefreshSettings from '@/components/settings/AuthorRefreshSettings.vue'
 import AuthorDuplicateSettings from '@/components/settings/AuthorDuplicateSettings.vue'
+import DatabaseBackups from '@/components/settings/DatabaseBackups.vue'
 import BackendLogs from '@/components/settings/BackendLogs.vue'
 import UserDirectory from '@/components/settings/UserDirectory.vue'
 
@@ -167,7 +164,7 @@ const categories = [
 
 const store = useSettingsStore()
 const canInvite = ref(false)
-const visibleCategories = computed(() => canInvite.value ? categories : categories.filter(category => category.id !== 'logs'))
+const visibleCategories = computed(() => canInvite.value ? categories : categories.filter(category => !['backup', 'logs'].includes(category.id)))
 
 onMounted(async () => {
   store.initialize()

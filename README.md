@@ -78,6 +78,25 @@ to sign in again. See [account roles](docs/deployment.md#account-roles).
 See [`.env.example`](.env.example) and [`appsettings.example.json`](appsettings.example.json)
 for configuration examples.
 
+### Database backups
+
+Administrators can open **Settings → Backup & restore** to configure automatic
+SQLite backups, run a manual backup and see completed copies. Scheduling and
+rotation start disabled. The suggested interval is 1,440 minutes and the
+suggested retention is seven copies. A successful manual backup restarts the
+automatic interval. The backend checks the schedule once a minute.
+
+Snapshots and backup settings are stored in `data/backups` by default. Both
+Compose deployments already mount `/app/data` on the host. For the integrated
+deployment, the host location is `./data/backups` or `$DATA_PATH/backups` when
+`DATA_PATH` is set. Keep the data mount writable by the backend container user.
+To choose a different folder inside `data`, set `DatabaseBackups:Subdirectory`
+in appsettings or pass `DatabaseBackups__Subdirectory` to the backend container.
+Use a single directory name containing letters, digits, hyphens or underscores.
+
+Rotation removes the oldest completed copies after a successful backup and
+can be enabled independently of scheduling.
+
 ### Backend logs
 
 The API writes redacted logs to the console and to UTF-8 text files (one JSON

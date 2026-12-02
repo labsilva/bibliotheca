@@ -35,9 +35,28 @@ directories named `.bibliotheca-setup-*` and partial outputs. Move the
 interrupted files to a private location or start again in a new empty
 directory. Preserve any data or credentials from a working installation.
 
-For a SQLite-only restore, stop the API and copy a consistent backup as the
-deployment owner. Ensure the file is writable by the configured API UID and
-GID before starting Compose. See [the SQLite restore recipe](../README.md#restore-a-sqlite-backup).
+## Restore a SQLite backup
+
+For a new deployment with an existing database, run setup in an empty
+directory and install a consistent SQLite snapshot before starting Compose.
+Use SQLite's `.backup` command to create the snapshot from a running database.
+For a filesystem copy, stop the previous API and ensure changes in the WAL
+are checkpointed before copying the database file.
+
+```sh
+install -m 600 /path/to/backup.db data/Bibliotheca.db
+```
+
+Run the copy as the deployment owner and ensure the database is writable by
+the configured API UID and GID. The restored database retains its existing
+accounts and passwords. Remove the generated bootstrap code and configure
+the administrator and catalogue manager IDs from the restored database.
+New OIDC certificates and Data Protection keys require users to sign in again.
+See [account roles](#account-roles).
+
+For an existing integrated deployment, use the
+[host-side restore tool](../tools/restore-database/README.md), available from
+**Settings → Backup & restore → Restore** in versions that include database backups.
 
 ## Account roles
 

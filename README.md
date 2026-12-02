@@ -4,6 +4,34 @@ Bibliotheca catalogues a household's physical books, with shared catalogue entri
 and private shelves, ratings, and reading status. The integrated Docker image
 includes the web app, API, SQLite support, and Chromium.
 
+## Why I built Bibliotheca
+
+I have a fairly large library of physical books.
+There are a bunch of (great) apps to manage a library of digital books, but when
+I searched for one to manage a physical library, the ones I found lacked something,
+either the metadata fetching didn't quite work for my books, or it was way overkill
+for my use-case, or some other thing that actually kept me from using it.
+
+The application I wanted:
+
+* Should manage an household library of physical books
+* Every user should have a private library with as many shelves as needed
+* Books could be added to the application but not necessarily to the user libraries
+* Book metadata should be scoped to the user
+* Books could be tagged and tags should be public
+* Books that belong to a collection should be archived together somehow, and users
+should be able to control the collections
+
+So I've built this app with these requirements in mind. It has come together quite
+nicely, and works quite well for collections of under 1000 books.
+I plan on adding more features in the future, but keep in mind that this is a personal
+app and you might be better off just forking the project and hacking any feature you
+actually need.
+
+There's a ton of tech debt to be cleared, and I plan to do so in the future, but as it
+stands today it works fine for my use-case, so I'm sharing it publicly for anyone who
+might have the same use-case as myself and actually wants to use it.
+
 ## Quick start
 
 On Linux with Docker and Docker Compose, run the guided setup as a non-root

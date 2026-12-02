@@ -142,7 +142,7 @@ another Git reference. Press Enter to accept `master`, which is also the
 default for non-interactive runs.
 
 ```sh
-curl -fsSLo install-extractor.mjs https://raw.githubusercontent.com/labsilva/bibliotheca/master/scripts/install-extractor.mjs
+curl -fsSLo install-extractor.mjs https://raw.githubusercontent.com/labsilva/bibliotheca/development/tools/install-extractor/install-extractor.mjs
 node install-extractor.mjs abebooks
 ```
 

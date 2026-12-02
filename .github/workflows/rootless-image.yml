@@ -9,6 +9,7 @@ on:
       - docker/playwright/**
       - docker/web/runtime-config.mjs
       - setup.mjs
+      - tools/setup/**
   workflow_dispatch:
 
 permissions:

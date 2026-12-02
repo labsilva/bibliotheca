@@ -161,7 +161,7 @@ after replacing certificates.
 
 ## Build and lifecycle
 
-From a source checkout, run `node setup.mjs` with Node.js and OpenSSL.
+From a source checkout, run `node tools/setup/setup.mjs` with Node.js and OpenSSL.
 It generates `docker-compose.app.local.yml` alongside the versioned
 `docker-compose.app.yml` example. Run
 `docker compose -f docker-compose.app.local.yml build bibliotheca` to build the
@@ -175,7 +175,7 @@ setup does. See `docker/app/env.example` for supported variables and
 `docker/app/appsettings.example.json` for backend settings.
 
 
-`./build.ps1 -Registry your-registry/ -App` builds and pushes a multi-platform
+`./tools/build-images/build.ps1 -Registry your-registry/ -App` builds and pushes a multi-platform
 manifest for linux/amd64 and linux/arm64. Add `-RegistryHttp` only for an
 explicitly HTTP registry. `-Api`, `-Web` and `-Playwright` continue building the
 separate images. Playwright client, server and browser image versions must be

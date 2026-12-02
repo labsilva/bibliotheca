@@ -19,6 +19,9 @@ description: Develop and test a Bibliotheca change, preferably with a GitHub iss
    change. Document the applicable keys, defaults, example values and required
    secrets. Reflect environment-only settings in `.env.example` and keep the
    applicable setup templates synchronized.
+   Follow the [tool documentation update guide](../../../tools/README.md#updating-tool-documentation)
+   for user-facing tool changes. Check the repository guide and the matching
+   wiki page before reporting completion.
 5. Review the diff and verify tests and staged changes. Before reporting completed development on a branch other than `development` or `master`, commit the task changes, push the work branch to the established repository remote, and verify that the remote branch points to the published commit. This is the default even when the request omits commit and push. Follow an explicit request to keep the work local. If publishing fails, report what was completed and the specific blocker.
 6. When updates to the associated issue are authorized, post a report on it with `gh issue comment NUMBER --repo labsilva/bibliotheca --body-file PATH`. Include what changed, tests and results, links to published work and any outstanding criteria or validation. Once all acceptance criteria are met and the work is published, set the applicable existing completed project status, close the issue using `gh issue close NUMBER --repo labsilva/bibliotheca --reason completed`, and verify the issue state and any project status remotely. On retry, check existing comments and state before repeating updates. If delivery is blocked, report the blocker and leave the issue open.
 7. Summarize implementation, validation, publication and any verified issue state to the user. Opening or merging a pull request, deleting a branch, updating issues or projects, and pushing to an integration branch require separate authorization.

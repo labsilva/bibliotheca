@@ -39,6 +39,7 @@ jobs:
           cmp tools/install-extractor/install-extractor.mjs scripts/install-extractor.mjs
           cmp tools/create-oidc-certificates/create-oidc-certificates.sh create-oidc-certificates.sh
           node tools/setup/setup.mjs --help
+          node --test tools/setup/releases.test.mjs
           bash tools/restore-database/restore-database.test.sh
       - name: Restore and audit NuGet dependencies
         run: dotnet restore Bibliotheca.slnx -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1900,NU1903,NU1904

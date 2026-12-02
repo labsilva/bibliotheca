@@ -6,16 +6,20 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createInterface } from 'node:readline'
 import { stdin, stdout } from 'node:process'
+import { parseArgs } from 'node:util'
+import { publishedImages } from './releases.mjs'
 import { configuration } from '../../docker/app/configure.mjs'
 
 const root = new URL('../../', import.meta.url)
 const template = name => readFile(new URL('docker/app/' + name, root), 'utf8')
-const imageSetup = process.argv[2] === '--image'
-const imageReference = process.argv[3]
+const imagePattern = /^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/
+const usage = 'Usage: node tools/setup/setup.mjs [--image SETUP_IMAGE] [--deployment-image IMAGE]'
+const args = options()
+const imageReference = args.image
+const imageSetup = imageReference !== undefined
 const deployment = imageSetup ? '/deployment' : fileURLToPath(root)
 const target = name => join(deployment, name)
 const composeName = imageSetup ? 'docker-compose.app.yml' : 'docker-compose.app.local.yml'
-const imagePattern = /^[a-zA-Z0-9][a-zA-Z0-9._/:@-]*$/
 const purposes = { signing: 'digitalSignature', encryption: 'keyEncipherment' }
 const files = [composeName, 'seccomp.json', '.env', 'appsettings.json', ...Object.keys(purposes).flatMap(purpose =>
   ['cert/' + purpose + '.pfx', 'secrets/oidc-' + purpose + '-password'])]
@@ -48,9 +52,65 @@ async function ask(question, fallback = '', accept = Boolean) {
   }
 }
 
-async function composeConfiguration(mode, network) {
+function options() {
+  try {
+    const { values } = parseArgs({ options: {
+      image: { type: 'string' },
+      'deployment-image': { type: 'string' },
+      help: { type: 'boolean', short: 'h' },
+    } })
+    if (values.help) {
+      console.log(usage)
+      process.exit(0)
+    }
+    for (const value of [values.image, values['deployment-image']]) {
+      if (value !== undefined && !imagePattern.test(value)) throw new Error('Invalid Docker image reference.')
+    }
+    return values
+  } catch (error) {
+    console.error(error.message)
+    console.error(usage)
+    process.exit(2)
+  }
+}
+
+async function selectImage() {
+  const localImage = 'bibliotheca-app:latest'
+  const fallback = imageSetup ? { image: imageReference, build: false, label: 'Keep the setup image' } :
+    { image: localImage, build: true, label: 'Build from this checkout' }
+  if (args['deployment-image']) return { image: args['deployment-image'], build: false }
+  if (!stdin.isTTY) {
+    if (imageSetup) return fallback
+    const image = await ask('Docker image (default builds from this checkout)', localImage, value => imagePattern.test(value))
+    return { image, build: true }
+  }
+
+  let releases = []
+  try {
+    releases = await publishedImages()
+  } catch {
+    console.log('Could not check published images. You can keep the default or enter an image manually.')
+  }
+  const choices = releases.map(release => ({
+    image: release.image, build: false, prerelease: release.prerelease,
+    label: `${release.tag} (${release.prerelease ? 'pre-release' : 'stable'})`,
+  }))
+  const stable = choices.findIndex(choice => !choice.prerelease)
+  choices.push(fallback)
+  choices.push({ label: 'Enter an image reference manually' })
+  console.log('Choose the Docker image to deploy.')
+  choices.forEach((choice, index) => console.log(`  ${index + 1}. ${choice.label}`))
+  const defaultChoice = String(stable < 0 ? choices.length - 1 : stable + 1)
+  const answer = await ask('Image choice', defaultChoice,
+    value => /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= choices.length)
+  const choice = choices[Number(answer) - 1]
+  if (choice.image) return choice
+  return { image: await ask('Docker image', '', value => imagePattern.test(value)), build: false }
+}
+
+async function composeConfiguration(mode, network, build) {
   let compose = await readFile(new URL('docker-compose.app.yml', root), 'utf8')
-  if (imageSetup) compose = compose.replace(/    build:\n(?:      [^\n]+\n)+/, '')
+  if (!build) compose = compose.replace(/    build:\n(?:      [^\n]+\n)+/, '')
   const ports = /    ports:\n      - [^\n]+\n/
   if (network) {
     compose = compose.replace(ports, '')
@@ -66,8 +126,6 @@ async function composeConfiguration(mode, network) {
 }
 
 async function setup() {
-  if (imageSetup && !imagePattern.test(imageReference || ''))
-    throw new Error('Pass the image reference after setup. Use the same image for setup and deployment.')
   if (!process.getuid?.() || !process.getgid?.())
     throw new Error('Run setup as a non-root user and group on Linux.')
   const lock = target('.bibliotheca-setup.lock')
@@ -129,8 +187,7 @@ async function generate() {
   const httpsPort = mode === 'direct'
     ? await ask('Host HTTPS port', '8901', value => validPort(value) && Number(value) !== Number(httpPort))
     : '8901'
-  const image = imageSetup ? imageReference : await ask('Docker image (default builds from this checkout)',
-    'bibliotheca-app:latest', value => imagePattern.test(value))
+  const { image, build } = await selectImage()
 
   if (interrupted) throw new Error('Setup cancelled before completion.')
   console.log('Generating OIDC certificates and deployment files.')
@@ -160,7 +217,7 @@ async function generate() {
       openssl(['pkcs12', '-export', '-inkey', key, '-in', certificate,
         '-out', join(stage, purpose + '.pfx'), '-passout', 'file:' + password])
     }
-    await writeFile(join(stage, composeName), await composeConfiguration(mode, network))
+    await writeFile(join(stage, composeName), await composeConfiguration(mode, network, build))
     await writeFile(join(stage, 'seccomp.json'), await readFile(new URL('docker/playwright/seccomp.json', root)))
     for (const name of ['data', 'temp', 'cert', 'secrets', ...(mode === 'direct' ? ['cert/tls'] : [])]) {
       if (!(await exists(target(name)))) {
@@ -197,20 +254,10 @@ async function generate() {
   if (mode === 'direct') console.log('Install the HTTPS PEM files in cert/tls with the permissions in docs/deployment.md.')
   else if (network) console.log('Forward HTTPS traffic from the proxy on ' + network + ' to http://bibliotheca:8900.')
   else console.log('Configure the proxy to forward to the published HTTP port with the public Host and HTTPS forwarding headers.')
-  if (!imageSetup) console.log('Build the local image with docker compose -f ' + composeName + ' build bibliotheca.')
-  console.log('Start with docker compose -f ' + composeName + ' up -d' + (imageSetup ? ' --no-build.' : '.'))
+  if (build) console.log('Build the local image with docker compose -f ' + composeName + ' build bibliotheca.')
+  console.log('Start with docker compose -f ' + composeName + ' up -d' + (build ? '.' : ' --no-build.'))
   console.log('Read Authentication.BootstrapCode in appsettings.json as the setup user. Remove it after first registration.')
   console.log('Assign the administrator ID as described in docs/deployment.md.')
-}
-
-const args = process.argv.slice(2)
-if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
-  console.log('Usage: node tools/setup/setup.mjs [--image IMAGE]')
-  process.exit(0)
-}
-if (args.length && !(args.length === 2 && imageSetup && imagePattern.test(imageReference))) {
-  console.error('Usage: node tools/setup/setup.mjs [--image IMAGE]')
-  process.exit(2)
 }
 
 const input = createInterface({ input: stdin, crlfDelay: Infinity })

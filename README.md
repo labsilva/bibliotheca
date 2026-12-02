@@ -34,63 +34,28 @@ might have the same use-case as myself and actually wants to use it.
 
 ## Quick start
 
-On Linux with Docker and Docker Compose, run the guided setup as a non-root
-user from a new, empty deployment directory. This example uses the published
-[2.0.0 image](https://github.com/labsilva/bibliotheca/releases/tag/2.0.0).
+On Linux, use a non-root account with Git, Node.js, OpenSSL, Docker and
+Docker Compose. Have your public HTTPS URL and
+[reverse proxy or direct TLS configuration](docs/deployment.md) ready.
+
+Run this from the parent directory where you want to install Bibliotheca:
 
 ```sh
-mkdir bibliotheca && cd bibliotheca
-image=ghcr.io/labsilva/bibliotheca/bibliotheca-app:2.0.0
-docker run --rm -it --user "$(id -u):$(id -g)" \
-  --mount "type=bind,source=$PWD,target=/deployment" "$image" setup "$image"
+git clone --branch development --single-branch https://github.com/labsilva/bibliotheca.git bibliotheca && \
+  cd bibliotheca && node tools/setup/setup.mjs --bootstrap-user
 ```
 
-Setup asks for your public HTTPS URL and generates the Compose configuration.
-Follow the [deployment guide](docs/deployment.md) to configure your reverse proxy
-or direct TLS, then start the services:
+Follow the terminal prompts. Accept **Build from this checkout** to use the
+same version for setup and the backend. Setup generates the configuration,
+builds the image, starts Compose, waits for the API, and prompts you to create
+the first account. When it finishes, open your public HTTPS URL and sign in
+with the account you just created.
 
-```sh
-docker compose -f docker-compose.app.yml up -d --no-build --wait
-```
-
-Open your public HTTPS URL and register using `Authentication.BootstrapCode`
-from `appsettings.json` as the invite code. Remove the bootstrap code,
-[assign account roles](docs/deployment.md#account-roles), and restart
-`bibliotheca` to apply the settings.
-
-### Release selection and first-user setup
-
-The `2.0.0` image above uses browser registration. Builds that include the
-new setup can list published releases with images available in GHCR, label
-pre-releases, and suggest the latest stable image. You can also keep the
-image that started setup or enter an image reference. Setup saves your choice
-as `APP_IMAGE` for Docker Compose.
-
-To try the new setup from the `development` checkout, install Node.js and
-OpenSSL and run:
-
-```sh
-node tools/setup/setup.mjs --bootstrap-user
-```
-
-This optional mode defaults to a local build, starts Compose, waits for the
-API and opens the first-user prompt. Have your HTTPS or reverse proxy
-configuration ready before starting. The command creates an account only
-if the database is empty.
-
-If you run setup from a Docker image that includes the new tools, start
-Compose as above, then run the first-user command from the Docker host:
-
-```sh
-docker compose -f docker-compose.app.yml exec -w /app bibliotheca \
-  dotnet Bibliotheca.Backend.dll users create --first-only
-```
-
-Browser registration with the bootstrap code is also available. Whichever
-method you use, remove the code after creating the account, assign the roles
-you need, and restart the API. See the wiki guides for
-[Setup](https://github.com/labsilva/bibliotheca/wiki/Setup) and
-[Manage users](https://github.com/labsilva/bibliotheca/wiki/Manage-Users).
+If you need to grant that account administrator permissions, follow
+[Account roles](docs/deployment.md#account-roles). For a stable image or
+additional installation options, see the
+[Setup guide](https://github.com/labsilva/bibliotheca/wiki/Setup).
+The published `2.0.0` image uses the earlier browser registration flow.
 
 ## Documentation
 

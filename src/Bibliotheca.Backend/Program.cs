@@ -1,4 +1,5 @@
 using Bibliotheca.Backend.Authorization;
+using Bibliotheca.Backend.Commands;
 using Bibliotheca.Backend.Backups;
 using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Extractors;
@@ -34,6 +35,12 @@ public class Program
 {
     public static async Task Main(string[] args)
     {
+        if (args is ["users", .. var userArgs])
+        {
+            Environment.ExitCode = await UserCommand.RunAsync(userArgs);
+            return;
+        }
+
         if (args is ["extractors", .. var checkArgs])
         {
             Environment.ExitCode = await ExtractorCheckCommand.RunAsync(checkArgs);

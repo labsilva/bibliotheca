@@ -6,6 +6,7 @@
 | [Install extractor](install-extractor/README.md) | Install or update one extractor | Node.js 22+ or Docker |
 | [Create OIDC certificates](create-oidc-certificates/README.md) | Generate signing and encryption certificates | Node.js and OpenSSL, or Docker |
 | [Check extractors](check-extractors/README.md) | Diagnose individual extractor operations | Backend runtime and configured extractors |
+| [Manage users](users/README.md) | Create accounts and reset passwords | Backend runtime and initialized database |
 | [Restore database](restore-database/README.md) | Restore a completed SQLite snapshot | Bash and Docker Compose |
 | [Build images](build-images/README.md) | Build and publish multi-platform Docker images | PowerShell and Docker Buildx |
 

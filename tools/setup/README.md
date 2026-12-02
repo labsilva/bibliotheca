@@ -38,3 +38,18 @@ The menu requires a setup image built with this feature or a source checkout
 that includes it. Non-interactive image setup retains the bootstrap image
 unless `--deployment-image` is set. Other setup questions still require input. Setup refuses to overwrite an existing deployment. If OpenSSL
 is missing, install it or use the published image.
+
+## Optional first-user setup
+
+From a checkout, run `node tools/setup/setup.mjs --bootstrap-user` to start
+Compose, wait for the API, and invoke `users create --first-only` in the
+selected deployment image. The menu defaults to a local build in this mode.
+Use an image with the users CLI or choose a local
+build, and have HTTPS or the reverse proxy configuration ready before running.
+The password is entered in the backend terminal. The Compose files remain
+available if startup or account creation needs to be retried.
+
+For setup running inside a container, follow the printed host command after
+starting Compose. You can also register from the browser using the generated
+bootstrap code. See [Manage users](../users/README.md) for role assignment
+and password recovery.

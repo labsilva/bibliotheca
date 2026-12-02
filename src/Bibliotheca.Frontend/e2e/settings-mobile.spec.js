@@ -10,6 +10,10 @@ for (const size of [{ width: 320, height: 700 }, { width: 390, height: 844 }, { 
     })), baseURL)
     await page.route('**/api/catalogue-refresh', route => route.fulfill({ json: { bookCount: 3, latest: null, errors: [] } }))
     await page.route('**/api/author-refresh', route => route.fulfill({ json: { authorCount: 3, latest: null, errors: [] } }))
+    await page.route('**/api/account/permissions', route => route.fulfill({ json: { canInvite: true } }))
+    await page.route('**/api/admin/backups', route => route.fulfill({ json: {
+      settings: { automatic: false, intervalMinutes: 1440, rotation: false, retainCount: 7 }, backups: [],
+    } }))
     await page.goto('/settings')
     const navigation = page.getByRole('navigation', { name: 'Settings categories' })
     const mobile = size.width < 900
@@ -54,6 +58,7 @@ test('administrators can filter, page and copy logs on mobile', async ({ page, c
   await page.goto('/settings')
   await expect(page.getByRole('link', { name: 'Library', exact: true })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Logs', exact: true })).toBeHidden()
+  await expect(page.getByRole('link', { name: 'Backup & restore', exact: true })).toBeHidden()
 
   await page.unroute('**/api/account/permissions')
   await page.route('**/api/account/permissions', route => route.fulfill({ json: { canInvite: true } }))
@@ -101,4 +106,49 @@ test('administrators can filter, page and copy logs on mobile', async ({ page, c
   await expect(page.getByText('Live import failure')).toBeVisible()
   await expect(page.getByRole('checkbox', { name: /Older import failure/ })).toBeChecked()
   await expect.poll(() => page.locator('.settings-page').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+})
+
+test('administrators can configure and run database backups on mobile', async ({ page, baseURL }) => {
+  await page.setViewportSize({ width: 320, height: 700 })
+  await page.goto('/__test__/blank')
+  await page.evaluate(origin => sessionStorage.setItem(`oidc.user:${origin}:bibliotheca-e2e`, JSON.stringify({
+    access_token: 'token', token_type: 'Bearer', profile: { sub: 'first', name: 'first' },
+    expires_at: Math.floor(Date.now() / 1000) + 3600,
+  })), baseURL)
+  await page.route('**/api/account/permissions', route => route.fulfill({ json: { canInvite: true } }))
+
+  let settings = { automatic: false, intervalMinutes: 1440, rotation: false, retainCount: 7 }
+  const backups = []
+  await page.route('**/api/admin/backups/settings', async route => {
+    expect(route.request().method()).toBe('PUT')
+    settings = route.request().postDataJSON()
+    await route.fulfill({ status: 204 })
+  })
+  await page.route('**/api/admin/backups', async route => {
+    if (route.request().method() === 'POST') {
+      backups.push({ name: 'bibliotheca-test.sqlite', createdAtUtc: '2026-12-02T10:00:00Z', sizeBytes: 8192 })
+      await route.fulfill({ json: backups[0] })
+    } else {
+      await route.fulfill({ json: { settings, backups } })
+    }
+  })
+
+  await page.goto('/settings?section=backup')
+  await expect(page.getByText('No backups yet.')).toBeVisible()
+  await page.getByLabel('Automatic backups').check()
+  await page.getByLabel('Interval (minutes)').fill('60')
+  await page.getByLabel('Rotate completed backups').check()
+  await page.getByLabel('Number of copies to keep when rotation is enabled').fill('3')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect(page.getByText('Backup settings saved.')).toBeVisible()
+  expect(settings).toEqual({ automatic: true, intervalMinutes: 60, rotation: true, retainCount: 3 })
+  await page.getByRole('button', { name: 'Back up now' }).click()
+  await expect(page.getByText('Database backup completed.')).toBeVisible()
+  await expect(page.getByText('bibliotheca-test.sqlite')).toBeVisible()
+  await expect(page.getByText('8 KiB')).toBeVisible()
+  await page.getByRole('button', { name: 'Restore', exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Restore a database backup' })).toBeVisible()
+  await expect(page.getByText('bash restore-database.sh --list', { exact: true })).toBeVisible()
+  await expect(page.getByText('bash restore-database.sh --backup BACKUP_NAME', { exact: true })).toBeVisible()
+  await expect.poll(() => page.locator('.settings-page').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
 })

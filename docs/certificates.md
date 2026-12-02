@@ -290,34 +290,19 @@ The production API uses two separate certificates to sign and encrypt OIDC
 tokens. These certificates are independent of the TLS certificates above and
 are required when a reverse proxy terminates TLS as well.
 
-Copy `tools/create-oidc-certificates/create-oidc-certificates.sh` to the deployment
-directory on the Raspberry Pi and run it there with OpenSSL installed:
+Run the [Create OIDC certificates tool](../tools/create-oidc-certificates/README.md)
+from the deployment directory. It can run with Node.js and OpenSSL on the host
+or with Docker. The guided tool generates the PFX and matching password files.
 
-```sh
-cd /opt/bibliotheca
-sh ./create-oidc-certificates.sh
-```
+With the integrated Compose defaults, the API reads `/app/cert/signing.pfx`
+and `/app/cert/encryption.pfx`. Docker Compose mounts
+`./secrets/oidc-signing-password` and `./secrets/oidc-encryption-password`
+as separate secrets. If you choose alternate directories, update `CERT_PATH`
+and the two `OIDC_*_PASSWORD_FILE` settings in the deployment's `.env`.
 
-The script prompts for an export password for each new certificate and preserves
-existing files. It creates two self-signed PKCS#12 files with private keys. With
-the Compose mount `./cert:/app/cert/`, set the following in the API's mounted
-`appsettings.json` under `Authentication`:
-
-| Setting | Value |
-| --- | --- |
-| `SigningCertificate:Path` | `/app/cert/oidc-signing.pfx` |
-| `EncryptionCertificate:Path` | `/app/cert/oidc-encryption.pfx` |
-| `DataProtectionKeyPath` | `/app/data/keys` |
-
-Store the export passwords as `OIDC_SIGNING_PASSWORD` and
-`OIDC_ENCRYPTION_PASSWORD` in the deployment's protected `.env` file. Add these
-entries to the `api` service's existing `environment` block:
-
-```yaml
-Authentication__SigningCertificate__Password: "${OIDC_SIGNING_PASSWORD:?Set OIDC_SIGNING_PASSWORD}"
-Authentication__EncryptionCertificate__Password: "${OIDC_ENCRYPTION_PASSWORD:?Set OIDC_ENCRYPTION_PASSWORD}"
-```
-
-Ensure the API container can read the generated files and write to the persistent
-key directory. See [Docker deployment](deployment.md) for the remaining production
-authentication settings and certificate replacement guidance.
+For a split deployment, set `Authentication:SigningCertificate:Path` and
+`Authentication:EncryptionCertificate:Path` to the mounted PFX locations.
+Use the corresponding `PasswordFile` settings for the mounted password files.
+Ensure the API container can read the generated files and write to the
+persistent key directory. See [Docker deployment](deployment.md) for role
+configuration and certificate replacement guidance.

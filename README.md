@@ -58,6 +58,40 @@ from `appsettings.json` as the invite code. Remove the bootstrap code,
 [assign account roles](docs/deployment.md#account-roles), and restart
 `bibliotheca` to apply the settings.
 
+### Release selection and first-user setup
+
+The `2.0.0` image above uses browser registration. Builds that include the
+new setup can list published releases with images available in GHCR, label
+pre-releases, and suggest the latest stable image. You can also keep the
+image that started setup or enter an image reference. Setup saves your choice
+as `APP_IMAGE` for Docker Compose.
+
+To try the new setup from the `development` checkout, install Node.js and
+OpenSSL and run:
+
+```sh
+node tools/setup/setup.mjs --bootstrap-user
+```
+
+This optional mode defaults to a local build, starts Compose, waits for the
+API and opens the first-user prompt. Have your HTTPS or reverse proxy
+configuration ready before starting. The command creates an account only
+if the database is empty.
+
+If you run setup from a Docker image that includes the new tools, start
+Compose as above, then run the first-user command from the Docker host:
+
+```sh
+docker compose -f docker-compose.app.yml exec -w /app bibliotheca \
+  dotnet Bibliotheca.Backend.dll users create --first-only
+```
+
+Browser registration with the bootstrap code is also available. Whichever
+method you use, remove the code after creating the account, assign the roles
+you need, and restart the API. See the wiki guides for
+[Setup](https://github.com/labsilva/bibliotheca/wiki/Setup) and
+[Manage users](https://github.com/labsilva/bibliotheca/wiki/Manage-Users).
+
 ## Documentation
 
 Start with the [Bibliotheca Wiki](https://github.com/labsilva/bibliotheca/wiki)

@@ -879,7 +879,7 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             using (var scope = factory.Services.CreateScope())
             {
                 var db = scope.ServiceProvider.GetRequiredService<BibliothecaDbContext>();
-                await db.Database.ExecuteSqlInterpolatedAsync(
+                await db.Database.ExecuteSqlAsync(
                     $"""UPDATE "OpenIddictAuthorizations" SET "Status" = 'revoked' WHERE "Subject" = {"alice"}""",
                     hubDeadline.Token);
             }

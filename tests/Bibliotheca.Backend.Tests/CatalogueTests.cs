@@ -33,13 +33,14 @@ public class CatalogueTests
 
         var response = await controller.DetailsAsync(db, book.BookId, default);
 
-        var details = Assert.IsType<BooksController.BookDetailsViewModel>(Assert.IsType<OkObjectResult>(response).Value);
+        var details = Assert.IsType<BooksController.BookDetailsViewModel>(Assert.IsType<OkObjectResult>(response.Result).Value);
         Assert.Equal(book.BookId, details.Book.BookId);
-        var personal = Assert.IsType<UserBook>(details.UserBook);
+        var personal = Assert.IsType<BooksController.ReaderBookDetails>(details.UserBook);
         Assert.Equal(alice.Comments, personal.Comments);
-        Assert.Equal(alice.Shelve.ShelveName, Assert.Single(Assert.IsType<Shelve[]>(details.Shelves)).ShelveName);
+        Assert.Equal(alice.Shelve.ShelveName, Assert.Single(details.Shelves).ShelveName);
         Assert.NotEqual(bob.Comments, personal.Comments);
-        Assert.IsType<NotFoundResult>(await controller.DetailsAsync(db, book.BookId + 1, default));
+        var missing = await controller.DetailsAsync(db, book.BookId + 1, default);
+        Assert.IsType<NotFoundResult>(missing.Result);
     }
 
     [Fact]

@@ -80,6 +80,7 @@ public class Program
         builder.Services.AddExtractors(builder.Configuration, builder.Environment.ContentRootPath);
         builder.Services.AddSignalR();
         builder.Services.AddSingleton<IUserIdProvider, BookImportUserIdProvider>();
+        builder.Services.AddSingleton<BookImportConnections>();
         builder.Services.AddSingleton<NotifyFetchedBookService>();
         builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
         builder.Services.AddRateLimiter(options =>
@@ -367,7 +368,8 @@ public class Program
             {
                 options.WithProxy(context.Request.PathBase);
             });
-            app.MapHub<BibliothecaHub>("/api/bibliotheca-hub").RequireAuthorization();
+            app.MapHub<BibliothecaHub>("/api/bibliotheca-hub", options =>
+                options.CloseOnAuthenticationExpiration = true).RequireAuthorization();
             await app.InitAsync();
             await app.RunAsync();
         }

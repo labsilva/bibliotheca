@@ -45,10 +45,17 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
         {
             _logger.LogInformation("Creating new book");
             book = await ProcessNewBook(args, cancellationToken);
-            await using var transaction = await _dbContext.Database.BeginTransactionAsync(
-                System.Data.IsolationLevel.Serializable, cancellationToken);
-            await SaveNewBookAsync(book, cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            if (_dbContext.Database.CurrentTransaction is not null)
+            {
+                await SaveNewBookAsync(book, cancellationToken);
+            }
+            else
+            {
+                await using var transaction = await _dbContext.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.Serializable, cancellationToken);
+                await SaveNewBookAsync(book, cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+            }
         }
         else
         {

@@ -19,40 +19,29 @@ public class FetchBookJob
         _logger = logger;
     }
 
-    public async Task<(int? BookId, string Title)> FetchBookAsync(
-        string isbn,
-        CancellationToken cancellationToken)
+    internal async Task<StoreFetchedBookArgs> FetchAsync(string isbn, CancellationToken cancellationToken)
     {
-        _logger.LogInformation("Processing request for ISBN {isbn}", isbn);
-        var fetchedData = await _fetchBookMetadataService.ExecuteAsync(new FetchBookMetadataServiceArgs
+        _logger.LogInformation("Processing request for ISBN {Isbn}", isbn);
+        var data = await _fetchBookMetadataService.ExecuteAsync(new FetchBookMetadataServiceArgs
         {
             Isbn = isbn
         }, cancellationToken);
-        int? bookId = null;
-        if(fetchedData.Success)
-        {
-            var args = new StoreFetchedBookArgs
-            {
-                Book = fetchedData.Book,
-                Cover = fetchedData.Cover,
-            };
-            var storeResult = await _storeFetchedBookService.ExecuteAsync(args, cancellationToken);
-            if (!storeResult.Result)
-                throw new InvalidOperationException("Could not save the imported book.");
-            _logger.LogInformation("ISBN {isbn} stored successfully", isbn);
-            bookId = storeResult.BookId;
-        }
-        else
-        {
-            _logger.LogWarning("ISBN {isbn} data fetch failed", isbn);
-            var metadataFailed = !fetchedData.Book.Success;
-            var summary = metadataFailed ? "No metadata was found for this ISBN." : "Could not retrieve the book cover.";
-            var attempts = metadataFailed ? fetchedData.Book.FailedAttempts : fetchedData.Cover.FailedAttempts;
-            throw new BookImportException(string.Join("\n", new[] { summary }.Concat(attempts)));
-        }
-        _logger.LogInformation("ISBN {isbn} request processed", isbn);
+        if (data.Success)
+            return new StoreFetchedBookArgs { Book = data.Book, Cover = data.Cover };
 
-        return (bookId, fetchedData.Book.Title);
+        _logger.LogWarning("ISBN {Isbn} data fetch failed", isbn);
+        var metadataFailed = !data.Book.Success;
+        var summary = metadataFailed ? "No metadata was found for this ISBN." : "Could not retrieve the book cover.";
+        var attempts = metadataFailed ? data.Book.FailedAttempts : data.Cover.FailedAttempts;
+        throw new BookImportException(string.Join("\n", new[] { summary }.Concat(attempts)));
+    }
+
+    internal async Task<int> StoreAsync(StoreFetchedBookArgs data, CancellationToken cancellationToken)
+    {
+        var result = await _storeFetchedBookService.ExecuteAsync(data, cancellationToken);
+        if (!result.Result || result.BookId is not { } bookId)
+            throw new InvalidOperationException("Could not save the imported book.");
+        return bookId;
     }
 
     public ICoverFetcher[] PrioritizeFetchers(IEnumerable<ICoverFetcher> fetchers)

@@ -1290,6 +1290,10 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal(HttpStatusCode.OK, read.StatusCode);
             var details = await client.GetFromJsonAsync<JsonElement>(path);
             Assert.Equal(chosenDate, details.GetProperty("readingDate").GetString());
+            Assert.Equal(book.BookId, details.GetProperty("book").GetProperty("bookId").GetInt32());
+            Assert.True(details.GetProperty("book").TryGetProperty("modifiedOn", out _));
+            Assert.True(details.TryGetProperty("canManage", out _));
+            Assert.False(details.GetProperty("book").TryGetProperty("bookCover", out _));
             Assert.Equal("Read", details.GetProperty("userBook").GetProperty("readingStatus").GetString());
             var personal = await db.UsersBooks.AsNoTracking().SingleAsync();
             Assert.Equal(new DateTime(2024, 2, 29), personal.ReadingTimestamp);

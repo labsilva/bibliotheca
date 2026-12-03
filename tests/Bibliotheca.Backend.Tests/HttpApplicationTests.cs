@@ -1623,6 +1623,15 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             HandleCookies = false,
         });
 
+    private static async Task SetAntiforgeryAsync(HttpClient client)
+    {
+        using var response = await client.GetAsync("/api/account/antiforgery");
+        response.EnsureSuccessStatusCode();
+        var data = await response.Content.ReadFromJsonAsync<JsonElement>();
+        client.DefaultRequestHeaders.Add("Cookie", Assert.Single(response.Headers.GetValues("Set-Cookie")).Split(';')[0]);
+        client.DefaultRequestHeaders.Add("RequestVerificationToken", data.GetProperty("requestToken").GetString());
+    }
+
     private static async Task<JsonElement> GetTokensAsync(HttpClient browser, HttpClient api)
     {
         const string callback = "http://localhost:5173/oidc-callback";

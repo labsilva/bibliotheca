@@ -36,6 +36,7 @@ public sealed class DatabaseBackupsController(DatabaseBackupStore backups) : Con
     }
 
     [HttpPost]
+    [ValidateAntiForgeryToken]
     public async Task<ActionResult<DatabaseBackup>> Run(CancellationToken token)
     {
         try

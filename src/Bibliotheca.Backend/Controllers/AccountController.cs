@@ -190,6 +190,15 @@ public class AccountController : Controller
     private string? GetLocalReturnUrl(string? returnUrl) =>
         !string.IsNullOrEmpty(returnUrl) && Url.IsLocalUrl(returnUrl) ? returnUrl : null;
 
+    [HttpGet("/api/account/antiforgery")]
+    [Authorize]
+    public IActionResult AntiforgeryToken(
+        [FromServices] Microsoft.AspNetCore.Antiforgery.IAntiforgery antiforgery)
+    {
+        var tokens = antiforgery.GetAndStoreTokens(HttpContext);
+        return Json(new { requestToken = tokens.RequestToken });
+    }
+
     [HttpGet]
     [Route("/api/account/settings")]
     [Authorize]

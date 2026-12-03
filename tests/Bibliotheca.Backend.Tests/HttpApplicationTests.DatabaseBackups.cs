@@ -42,6 +42,9 @@ public sealed partial class HttpApplicationTests
 
             if (administrator)
             {
+                using var missingToken = await api.PostAsync(path, null);
+                Assert.Equal(HttpStatusCode.BadRequest, missingToken.StatusCode);
+                await SetAntiforgeryAsync(api);
                 using var invalid = await api.PutAsJsonAsync(path + "/settings", new BackupSettings(true, 0, true, 2));
                 Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
             }

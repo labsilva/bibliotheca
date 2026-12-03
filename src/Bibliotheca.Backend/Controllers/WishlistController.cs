@@ -78,6 +78,7 @@ public sealed class WishlistController(
     }
 
     [HttpPost]
+    [ValidateAntiForgeryToken]
     [ProducesResponseType<WishlistItem>(StatusCodes.Status200OK)]
     public async Task<ActionResult<WishlistItem>> AddAsync(WishlistRequest request, CancellationToken cancellationToken)
     {

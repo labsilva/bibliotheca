@@ -37,6 +37,7 @@ await preview({
         if (path === '/api/dashboard') return json(res, stats)
         if (path === '/api/library') return json(res, { libraries: [] })
         if (path === '/api/library/shelves') return json(res, { shelves: [] })
+        if (path === '/api/account/antiforgery') return json(res, { requestToken: 'fixture-token' })
         if (path === '/api/account/settings') {
           return json(res, { library: { showReadingBooks: false, showUnreadBooks: false } })
         }

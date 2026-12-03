@@ -72,6 +72,10 @@ public partial class HttpApplicationTests
             }
 
             var local = new WishlistRequest(bookId, null, null);
+            using (var missingToken = await alice.PostAsJsonAsync("/api/wishlist", local))
+                Assert.Equal(HttpStatusCode.BadRequest, missingToken.StatusCode);
+            await SetAntiforgeryAsync(alice);
+            await SetAntiforgeryAsync(bob);
             var first = await Add(alice, local);
             Assert.Equal(first.Id, (await Add(alice, local)).Id);
             var sameEdition = await Add(alice, new WishlistRequest(null, "wishlist-fixture", "edition-1"));

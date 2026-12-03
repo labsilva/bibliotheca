@@ -19,6 +19,8 @@ vi.mock('oidc-client-ts', () => ({
   Log: { INFO: 1, setLogger: vi.fn(), setLevel: vi.fn() },
 }))
 
+const onTokenExpired = manager.events.addAccessTokenExpired.mock.calls[0][0]
+
 beforeEach(() => vi.resetAllMocks())
 
 function guard() {
@@ -109,4 +111,12 @@ it('ignores a delayed unauthorized response belonging to the previous token', as
   await recoverRejectedToken('Bearer current')
   expect(manager.removeUser).toHaveBeenCalledOnce()
   expect(manager.signinRedirect).toHaveBeenCalledOnce()
+})
+
+it('does not navigate on a background expiry when the refresh token is revoked', async () => {
+  manager.getUser.mockResolvedValue({ expired: true, refresh_token: 'revoked' })
+  manager.signinSilent.mockRejectedValue({ error: 'invalid_grant' })
+  await onTokenExpired()
+  expect(manager.removeUser).toHaveBeenCalledOnce()
+  expect(manager.signinRedirect).not.toHaveBeenCalled()
 })

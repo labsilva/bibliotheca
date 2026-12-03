@@ -98,12 +98,12 @@ function addToCollection(item) {
   <section class="wishlist">
     <header class="wishlist-heading">
       <span class="heading-icon" aria-hidden="true"><font-awesome-icon :icon="faBookmark" /></span>
-      <div>
+      <div class="heading-copy">
         <h1 ref="heading" tabindex="-1">Wishlist</h1>
         <p v-if="items.length">{{ items.length }} {{ items.length === 1 ? 'book saved' : 'books saved' }}</p>
       </div>
+      <WishlistSharing class="heading-actions" />
     </header>
-    <WishlistSharing />
     <p v-if="loading" class="view-state" role="status">Loading your wishlist…</p>
     <div v-else-if="error" class="view-state">
       <p role="alert">{{ error }}</p>
@@ -199,6 +199,11 @@ function addToCollection(item) {
   border-radius: 18px;
   background: radial-gradient(ellipse at left, color-mix(in srgb, var(--brand) 25%, transparent), transparent 70%);
 }
+.heading-actions { margin-inline-start: auto; }
+@media (max-width: 700px) {
+  .wishlist-heading { flex-wrap: wrap; }
+  .heading-actions { flex-basis: 100%; margin-inline-start: 0; }
+}
 .heading-icon {
   display: grid;
   place-items: center;
@@ -212,7 +217,7 @@ function addToCollection(item) {
   box-shadow: 0 0 26px color-mix(in srgb, var(--bookmark) 22%, transparent);
 }
 h1 { margin: 0; font-size: clamp(1.7rem, 3.5vw, 2.45rem); }
-.wishlist-heading p, .author { margin: 3px 0 0; color: var(--sub); font-size: .9rem; }
+.heading-copy p, .author { margin: 3px 0 0; color: var(--sub); font-size: .9rem; }
 .items {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));

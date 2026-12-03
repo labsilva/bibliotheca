@@ -43,7 +43,7 @@ it('adds catalogue and external books to the selected shelf and keeps them on th
     { id: 2, providerId: 'fixture', externalId: 'edition-2', title: 'External book', sourceUrl: 'https://example.invalid/book' },
   ] })
   api.post.mockResolvedValueOnce({ status: 202 })
-  const wrapper = mount(Wishlist, { global: { stubs: ['RouterLink', 'font-awesome-icon'] } })
+  const wrapper = mount(Wishlist, { global: { stubs: ['RouterLink', 'font-awesome-icon', 'WishlistSharing'] } })
   const dialog = wrapper.get('dialog')
   dialog.element.showModal = vi.fn()
   dialog.element.close = () => dialog.element.dispatchEvent(new Event('close'))

@@ -364,6 +364,11 @@ loopback. Nginx Proxy Manager may create one Proxy Host for each origin, enable
 Force SSL and Websockets, and forward to the respective host port. Keep its
 administration port private.
 
+Use same-site HTTPS origins for the frontend and API (for example,
+`books.example.org` and `api.example.org`). Manual backups and wishlist additions
+require the API's antiforgery cookie and request token.
+
+
 The combined public nginx rejects health/OpenAPI/Scalar paths and exposes database
 readiness on its private loopback listener only. It sets HSTS, nosniff, no-referrer
 and frame denial on public HTTPS responses. In separate mode set those same

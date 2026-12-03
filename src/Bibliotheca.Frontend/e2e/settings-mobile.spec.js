@@ -126,6 +126,7 @@ test('administrators can configure and run database backups on mobile', async ({
   })
   await page.route('**/api/admin/backups', async route => {
     if (route.request().method() === 'POST') {
+      expect(route.request().headers()['requestverificationtoken']).toBe('fixture-token')
       backups.push({ name: 'bibliotheca-test.sqlite', createdAtUtc: '2026-12-02T10:00:00Z', sizeBytes: 8192 })
       await route.fulfill({ json: backups[0] })
     } else {

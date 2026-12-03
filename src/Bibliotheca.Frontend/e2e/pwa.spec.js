@@ -449,6 +449,7 @@ test('the mobile wishlist lets a reader choose a shelf and remove the saved edit
   let saved = true
   await page.route('**/api/wishlist', route => {
     if (route.request().method() === 'POST') {
+      expect(route.request().headers()['requestverificationtoken']).toBe('fixture-token')
       expect(route.request().postDataJSON()).toEqual({ providerId: 'fixture', externalId: 'edition-2' })
       saved = true
       return route.fulfill({ json: item })

@@ -98,12 +98,23 @@ function copy(source, destination) {
   fs.chmodSync(destination, stat.mode & 0o777)
 }
 
+function invalidateSessions(file) {
+  const sqlite = new DatabaseSync(file)
+  try {
+    sqlite.exec(`BEGIN IMMEDIATE;
+      UPDATE "OpenIddictTokens" SET "Status" = 'revoked';
+      UPDATE "OpenIddictAuthorizations" SET "Status" = 'revoked';
+      COMMIT;`)
+  } finally { sqlite.close() }
+}
+
 function prepare() {
   const stat = regularFile(database)
   fs.mkdirSync(saved, { mode: 0o700 })
   const replacement = path.join(saved, 'replacement.sqlite')
   copy(backup, replacement)
   validate(replacement)
+  invalidateSessions(replacement)
   fs.chmodSync(replacement, stat.mode & 0o777)
   for (const name of names) {
     const current = path.join(data, name)

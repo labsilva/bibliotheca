@@ -47,6 +47,10 @@ const root = process.env.FIXTURE
 for (const [file, title] of [['Bibliotheca.db', 'original'], ['backups/' + process.argv[2], 'snapshot']]) {
   const db = new DatabaseSync(path.join(root, file))
   db.exec('CREATE TABLE Books (Title TEXT); CREATE TABLE __EFMigrationsHistory (MigrationId TEXT);')
+  db.exec(`CREATE TABLE OpenIddictTokens (Status TEXT);
+    CREATE TABLE OpenIddictAuthorizations (Status TEXT);
+    INSERT INTO OpenIddictTokens VALUES ('valid');
+    INSERT INTO OpenIddictAuthorizations VALUES ('valid');`)
   db.prepare('INSERT INTO Books VALUES (?)').run(title)
   db.close()
 }
@@ -57,6 +61,9 @@ read_title() {
 import { DatabaseSync } from 'node:sqlite'
 const db = new DatabaseSync(process.argv[2], { readOnly: true })
 console.log(db.prepare('SELECT Title FROM Books').get().Title)
+for (const table of ['OpenIddictTokens', 'OpenIddictAuthorizations']) {
+  console.log(db.prepare(`SELECT Status FROM ${table}`).get().Status)
+}
 db.close()
 JS
 }
@@ -69,12 +76,12 @@ if bash "$script" --backup "$backup" --yes; then
   echo 'A failed start must fail the restore.' >&2
   exit 1
 fi
-[[ $(read_title "$fixture/Bibliotheca.db") == original ]]
+[[ $(read_title "$fixture/Bibliotheca.db") == $'original\nvalid\nvalid' ]]
 [[ ! -e "$fixture/.restore-lock" ]]
 [[ $(cat "$fixture/docker-events") == $'stop\nstart\nstop\nstart' ]]
 
 bash "$script" --backup "$backup" --yes
-[[ $(read_title "$fixture/Bibliotheca.db") == snapshot ]]
+[[ $(read_title "$fixture/Bibliotheca.db") == $'snapshot\nrevoked\nrevoked' ]]
 [[ ! -e "$fixture/.restore-lock" ]]
 
 broken=bibliotheca-20261202-120000001-0123456789abcdef0123456789abcdef.sqlite
@@ -85,5 +92,5 @@ if bash "$script" --backup "$broken" --yes; then
   exit 1
 fi
 [[ ! -e "$fixture/docker-events" ]]
-[[ $(read_title "$fixture/Bibliotheca.db") == snapshot ]]
+[[ $(read_title "$fixture/Bibliotheca.db") == $'snapshot\nrevoked\nrevoked' ]]
 echo 'Restore, rollback and corrupt snapshot checks passed.'

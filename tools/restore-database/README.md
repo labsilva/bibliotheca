@@ -30,3 +30,9 @@ the API stopped before resuming manually.
 
 Keep the preserved files until you have verified the restored catalogue.
 Database backups contain user data and should be treated like the active database.
+
+
+A successful restore revokes all OIDC sessions and tokens in the replacement database
+before starting the API. Users must sign in again. Account records, passwords and
+invitations revert to the snapshot date. Review accounts and invitations and reset
+any passwords changed or compromised since that date before allowing normal access.

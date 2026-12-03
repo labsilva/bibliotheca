@@ -23,7 +23,8 @@ for (const width of [1280, 390]) {
     })
 
     await page.goto('/settings')
-    await page.getByRole('tab', { name: 'Database' }).click()
+    await page.getByRole('navigation', { name: 'Settings categories' })
+      .getByRole('link', { name: 'Metadata', exact: true }).click()
     const authorPanel = page.getByRole('region', { name: 'Refresh author profiles' })
     await authorPanel.getByRole('button', { name: 'Refresh all authors' }).click()
     await expect(authorPanel.getByText('Refresh profiles for all 3 authors?', { exact: false })).toBeVisible()
@@ -34,7 +35,6 @@ for (const width of [1280, 390]) {
     await expect(authorPanel.getByText('Completed: 3 / 3')).toBeVisible()
     await expect(authorPanel.getByRole('link', { name: 'Roald Dahl' })).toHaveAttribute('href', '/authors/42')
     await page.reload()
-    await page.getByRole('tab', { name: 'Database' }).click()
     await expect(authorPanel.getByText('Completed: 3 / 3')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
   })

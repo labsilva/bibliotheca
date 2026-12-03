@@ -1,7 +1,9 @@
+using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Hubs;
 using Bibliotheca.Backend.Jobs;
 using Microsoft.AspNetCore.SignalR;
-using OpenIddict.Abstractions;
+using Microsoft.EntityFrameworkCore;
+using OpenIddict.EntityFrameworkCore.Models;
 using static OpenIddict.Abstractions.OpenIddictConstants;
 
 namespace Bibliotheca.Backend.Services;
@@ -15,16 +17,17 @@ public sealed class NotifyFetchedBookService(IHubContext<BibliothecaHub> hubCont
         if (recipients.Length == 0) return;
 
         await using var scope = scopes.CreateAsyncScope();
-        var grants = scope.ServiceProvider.GetRequiredService<IOpenIddictAuthorizationManager>();
-        var tokens = scope.ServiceProvider.GetRequiredService<IOpenIddictTokenManager>();
+        var database = scope.ServiceProvider.GetRequiredService<BibliothecaDbContext>();
         foreach (var connection in recipients)
         {
-            var grant = await grants.FindByIdAsync(connection.AuthorizationId, cancellationToken);
-            var token = await tokens.FindByIdAsync(connection.TokenId, cancellationToken);
-            if (grant is null || token is null ||
-                !await grants.HasStatusAsync(grant, Statuses.Valid, cancellationToken) ||
-                !await tokens.HasStatusAsync(token, Statuses.Valid, cancellationToken) ||
-                await tokens.GetExpirationDateAsync(token, cancellationToken) <= DateTimeOffset.UtcNow)
+            // Read persistent state so a reset from a separate CLI process takes effect too.
+            var now = DateTimeOffset.UtcNow;
+            var tokenState = await database.Set<OpenIddictEntityFrameworkCoreToken>().AsNoTracking()
+                .Where(token => token.Id == connection.TokenId && token.Status == Statuses.Valid &&
+                    token.Authorization != null && token.Authorization.Id == connection.AuthorizationId &&
+                    token.Authorization.Status == Statuses.Valid)
+                .Select(token => new { token.ExpirationDate }).SingleOrDefaultAsync(cancellationToken);
+            if (tokenState is null || tokenState.ExpirationDate <= now)
             {
                 connections.Remove(connection.Id);
                 continue;

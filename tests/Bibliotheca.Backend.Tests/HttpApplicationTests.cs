@@ -873,6 +873,30 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal(bobIsbn, bobNotification.GetProperty("isbn").GetString());
             Assert.True(bobNotification.GetProperty("success").GetBoolean());
 
+            var connections = factory.Services.GetRequiredService<Bibliotheca.Backend.Hubs.BookImportConnections>();
+            var notifications = factory.Services.GetRequiredService<NotifyFetchedBookService>();
+            Assert.Equal(2, connections.ForOwner("alice").Length);
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<BibliothecaDbContext>();
+                await db.Database.ExecuteSqlInterpolatedAsync(
+                    $"""UPDATE "OpenIddictAuthorizations" SET "Status" = 'revoked' WHERE "Subject" = {"alice"}""",
+                    hubDeadline.Token);
+            }
+
+            var progress = new BookImportNotification(batchIsbn, true, "Fixture", null, batchStatus);
+            await notifications.SendAsync("alice", progress, hubDeadline.Token);
+            Assert.Empty(connections.ForOwner("alice"));
+
+            await LoginAsync(client, "alice");
+            apiClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+                (await GetTokensAsync(client, apiClient)).GetProperty("access_token").GetString());
+            using var reconnected = await ConnectHubAsync(factory, apiClient, hubDeadline.Token);
+            // The import flow waits for the connection to be registered before delivery.
+            using var next = await apiClient.PostAsync("/api/books/fetch?isbn=" + singleIsbn, null, hubDeadline.Token);
+            Assert.Equal(HttpStatusCode.Accepted, next.StatusCode);
+            Assert.Equal(singleIsbn, (await ReadBookImportedAsync(reconnected, hubDeadline.Token)).GetProperty("isbn").GetString());
+
         }
         finally
         {

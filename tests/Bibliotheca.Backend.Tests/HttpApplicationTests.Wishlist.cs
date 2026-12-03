@@ -78,6 +78,38 @@ public partial class HttpApplicationTests
             Assert.Equal(first.Id, sameEdition.Id);
             Assert.Equal("edition-1", sameEdition.ExternalId);
             Assert.Empty((await bob.GetFromJsonAsync<WishlistItem[]>("/api/wishlist"))!);
+            int aliceId;
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<BibliothecaDbContext>();
+                aliceId = await db.Users.Where(user => user.Name == "alice").Select(user => user.Id).SingleAsync();
+            }
+            const string shared = "/api/wishlist/shared";
+            var sharedList = $"{shared}/{aliceId}";
+            Assert.False((await alice.GetFromJsonAsync<WishlistVisibility>("/api/wishlist/visibility"))!.IsPublic);
+            Assert.Empty((await bob.GetFromJsonAsync<SharedWishlistOwner[]>(shared))!);
+            using (var hidden = await bob.GetAsync(sharedList))
+                Assert.Equal(HttpStatusCode.NotFound, hidden.StatusCode);
+
+            using (var publish = await alice.PutAsJsonAsync("/api/wishlist/visibility", new WishlistVisibility(true)))
+                Assert.Equal(HttpStatusCode.NoContent, publish.StatusCode);
+            Assert.Equal(aliceId, Assert.Single((await bob.GetFromJsonAsync<SharedWishlistOwner[]>(shared))!).Id);
+            using (var visible = await bob.GetAsync(sharedList))
+            {
+                Assert.True(visible.Headers.CacheControl?.NoStore);
+                Assert.Equal(first.Id, Assert.Single((await visible.Content.ReadFromJsonAsync<WishlistItem[]>())!).Id);
+            }
+            using (var anonymousClient = CreateClient(factory))
+            using (var unauthenticated = await anonymousClient.GetAsync(sharedList))
+                Assert.Equal(HttpStatusCode.Unauthorized, unauthenticated.StatusCode);
+
+            using (var withdraw = await alice.PutAsJsonAsync("/api/wishlist/visibility", new WishlistVisibility(false)))
+                Assert.Equal(HttpStatusCode.NoContent, withdraw.StatusCode);
+            Assert.Empty((await bob.GetFromJsonAsync<SharedWishlistOwner[]>(shared))!);
+            using (var hiddenAgain = await bob.GetAsync(sharedList))
+                Assert.Equal(HttpStatusCode.NotFound, hiddenAgain.StatusCode);
+            Assert.Equal(first.Id, Assert.Single((await alice.GetFromJsonAsync<WishlistItem[]>("/api/wishlist"))!).Id);
+
             var bobEntry = await Add(bob, local);
             Assert.NotEqual(first.Id, bobEntry.Id);
             Assert.Equal(HttpStatusCode.NoContent, (await bob.DeleteAsync($"/api/wishlist/{first.Id}")).StatusCode);

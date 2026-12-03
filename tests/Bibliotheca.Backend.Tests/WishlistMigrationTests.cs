@@ -17,11 +17,10 @@ public sealed class WishlistMigrationTests
         await using (var database = new BibliothecaDbContext(options))
         {
             await database.GetService<IMigrator>().MigrateAsync("20261130090000_QualifyAuthorProfileIdentity");
-            database.Users.Add(new User
-            {
-                Id = 1, Name = "reader", Email = "reader@example.invalid", FullName = "Reader",
-                Password = "fixture", Settings = "{}"
-            });
+            await database.Database.ExecuteSqlRawAsync("""
+                INSERT INTO "Users" ("Id", "Name", "Email", "FullName", "Password", "Settings")
+                VALUES (1, 'reader', 'reader@example.invalid', 'Reader', 'fixture', '{{}}')
+                """);
             database.Books.Add(new Book
             {
                 BookId = 1, Isbn = "9780140328721", Title = "Matilda", Search = "matilda",
@@ -42,7 +41,9 @@ public sealed class WishlistMigrationTests
 
         await using var reopened = new BibliothecaDbContext(options);
         Assert.Equal("Matilda", (await reopened.Books.SingleAsync()).Title);
-        Assert.Equal("reader", (await reopened.Users.SingleAsync()).Name);
+        var user = await reopened.Users.SingleAsync();
+        Assert.Equal("reader", user.Name);
+        Assert.False(user.WishlistPublic);
         Assert.Equal(1, (await reopened.WishlistEntries.SingleAsync()).BookId);
     }
 

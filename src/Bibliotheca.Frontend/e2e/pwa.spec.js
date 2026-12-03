@@ -72,6 +72,8 @@ test('settings shows provider readiness in the mobile PWA and handles offline mo
     { id: 'fixture', name: 'Disabled fixture', state: 'disabled', available: false },
   ] }))
   await page.goto('/settings')
+  await page.getByRole('navigation', { name: 'Settings categories' })
+    .getByRole('link', { name: 'Metadata', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Title search providers' })).toBeVisible()
   await expect(page.getByText('Active · Available')).toBeVisible()
   await expect(page.getByText('Needs configuration')).toBeVisible()
@@ -209,7 +211,8 @@ test('registered user statistics fit the mobile settings page', async ({ page })
     }], total: 1, page: 1, pageSize: 20,
   } }))
   await page.goto('/settings')
-  await page.getByRole('tab', { name: 'Users', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Settings categories' })
+    .getByRole('link', { name: 'Users', exact: true }).click()
   const directory = page.getByRole('region', { name: 'Registered users' })
   await expect(directory.getByText('Example Reader')).toBeVisible()
   await expect(directory.getByText('4 books', { exact: true })).toBeVisible()

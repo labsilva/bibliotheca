@@ -48,7 +48,8 @@ for (const width of [1280, 390]) {
     })
 
     await page.goto('/settings')
-    await page.getByRole('tab', { name: 'Database' }).click()
+    await page.getByRole('navigation', { name: 'Settings categories' })
+      .getByRole('link', { name: 'Data cleanup', exact: true }).click()
     const panel = page.getByRole('region', { name: 'Duplicate authors' })
     await expect(panel.getByText('No pending suggestions.')).toBeVisible()
     await panel.getByRole('button', { name: 'Scan for duplicate authors' }).click()
@@ -73,7 +74,6 @@ for (const width of [1280, 390]) {
     await expect(panel.getByText('No deferred suggestions.')).toBeVisible()
     expect(reviews.at(-1)).toEqual({ decision: 'merge', version: 'fresh', keepAuthorId: 42 })
     await page.reload()
-    await page.getByRole('tab', { name: 'Database' }).click()
     await expect(panel.getByText('No pending suggestions.')).toBeVisible()
   })
 }

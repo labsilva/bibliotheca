@@ -26,7 +26,19 @@ public sealed class AuthorRefreshWorker(IServiceScopeFactory scopes, ILogger<Aut
         var database = scope.ServiceProvider.GetRequiredService<BibliothecaDbContext>();
         var batch = await database.AuthorRefreshes.AsNoTracking().SingleOrDefaultAsync(row => row.ActiveSlot == 1, cancellationToken);
         if (batch is null)
-            return false;
+        {
+            batch = await database.AuthorRefreshes.AsNoTracking()
+                .Where(row => row.ActiveSlot == null && row.CompletedAtUtc == null)
+                .OrderBy(row => row.CreatedAtUtc).ThenBy(row => row.Id).FirstOrDefaultAsync(cancellationToken);
+            if (batch is null) return false;
+
+            var activated = await database.AuthorRefreshes
+                .Where(row => row.Id == batch.Id && row.ActiveSlot == null && row.CompletedAtUtc == null &&
+                    !database.AuthorRefreshes.Any(active => active.ActiveSlot == 1) &&
+                    !database.CatalogueRefreshes.Any(active => active.ActiveSlot == 1))
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.ActiveSlot, 1), cancellationToken);
+            if (activated == 0) return false;
+        }
 
         var owner = Guid.NewGuid();
         var now = DateTime.UtcNow;

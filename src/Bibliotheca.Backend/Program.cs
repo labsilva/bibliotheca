@@ -1,4 +1,6 @@
 using Bibliotheca.Backend.Authorization;
+using Bibliotheca.Backend.Commands;
+using Bibliotheca.Backend.Backups;
 using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Extractors;
 using Microsoft.AspNetCore.Authorization;
@@ -33,6 +35,12 @@ public class Program
 {
     public static async Task Main(string[] args)
     {
+        if (args is ["users", .. var userArgs])
+        {
+            Environment.ExitCode = await UserCommand.RunAsync(userArgs);
+            return;
+        }
+
         if (args is ["extractors", .. var checkArgs])
         {
             Environment.ExitCode = await ExtractorCheckCommand.RunAsync(checkArgs);
@@ -54,6 +62,7 @@ public class Program
         builder.Logging.ClearProviders();
         builder.Logging.SetMinimumLevel(Microsoft.Extensions.Logging.LogLevel.Trace);
         builder.Host.UseNLog();
+        Logging.BackendLogStore.Register(builder);
 
         // Add services to the container.
         builder.Services.AddControllersWithViews();
@@ -71,6 +80,7 @@ public class Program
         builder.Services.AddExtractors(builder.Configuration, builder.Environment.ContentRootPath);
         builder.Services.AddSignalR();
         builder.Services.AddSingleton<IUserIdProvider, BookImportUserIdProvider>();
+        builder.Services.AddSingleton<BookImportConnections>();
         builder.Services.AddSingleton<NotifyFetchedBookService>();
         builder.Services.AddScoped<IPasswordHasher<User>, PasswordHasher<User>>();
         builder.Services.AddRateLimiter(options =>
@@ -262,6 +272,8 @@ public class Program
         builder.Services.AddHostedService<AuthorDuplicateScanWorker>();
         builder.Services.AddHostedService<AuthorRefreshWorker>();
         builder.Services.AddHostedService<FetcherDiagnosticsCleanup>();
+        builder.Services.AddSingleton<DatabaseBackupStore>();
+        builder.Services.AddHostedService<DatabaseBackupWorker>();
 
         // Data
         builder.Services.AddDbContext<BibliothecaDbContext>((sp, options) =>
@@ -356,7 +368,8 @@ public class Program
             {
                 options.WithProxy(context.Request.PathBase);
             });
-            app.MapHub<BibliothecaHub>("/api/bibliotheca-hub").RequireAuthorization();
+            app.MapHub<BibliothecaHub>("/api/bibliotheca-hub", options =>
+                options.CloseOnAuthenticationExpiration = true).RequireAuthorization();
             await app.InitAsync();
             await app.RunAsync();
         }

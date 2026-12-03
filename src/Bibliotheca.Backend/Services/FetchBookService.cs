@@ -23,6 +23,7 @@ public class FetchBookService : FetcherBaseService, IServiceExecutor<FetchBookSe
         var fetchers = PrioritizeFetchers(_bookFetchers);
         FetchedBook? book = null;
         var providerFailed = false;
+        var attempts = new List<string>();
         foreach (var bookFetcher in fetchers)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -36,27 +37,26 @@ public class FetchBookService : FetcherBaseService, IServiceExecutor<FetchBookSe
                     _logger.LogInformation("Book fetched from {fetcher}", fetcherName);
                     break;
                 }
-                _logger.LogInformation("No book returned by {fetcher}", fetcherName);
+                var reason = book.FailureReason ?? "No match reported by the extractor";
+                attempts.Add($"{fetcherName}: {reason}");
+                _logger.LogInformation("No book returned by {Fetcher} for ISBN {Isbn}: {Reason}", fetcherName, args.Isbn, reason);
             }
             catch (Exception ex)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 providerFailed = true;
-                _logger.LogError(ex, "Fetching book from {fetcher} failed", fetcherName);
+                var reason = Extractors.ExtractorFailureReason.Describe(ex);
+                attempts.Add($"{fetcherName}: {reason}");
+                _logger.LogError(ex, "Fetching book from {Fetcher} failed for ISBN {Isbn}: {Reason}", fetcherName, args.Isbn, reason);
             }
         }
         cancellationToken.ThrowIfCancellationRequested();
         if (args.FailOnProviderErrors && providerFailed && book?.Success != true)
             throw new BookMetadataProvidersUnavailableException();
 
-        if (book is null)
-        {
-            return new FetchedBook
-            {
-                Success = false
-            };
-        }
-        return book;
+        return book?.Success == true
+            ? book
+            : (book ?? new FetchedBook { Success = false }) with { FailedAttempts = attempts };
     }
 }
 

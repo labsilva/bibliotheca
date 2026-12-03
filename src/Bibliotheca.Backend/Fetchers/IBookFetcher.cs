@@ -25,4 +25,6 @@ public record FetchedBook
     public Dictionary<string, object> Metadata { get; } = new Dictionary<string, object>();
     public string Url { get; set; }
     public bool Success { get; set; }
+    internal string? FailureReason { get; init; }
+    internal IReadOnlyList<string> FailedAttempts { get; init; } = [];
 }

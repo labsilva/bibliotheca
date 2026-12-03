@@ -1,0 +1,16 @@
+{
+  "id": "abebooks",
+  "contractVersion": 1,
+  "entry": "extract.js",
+  "operations": [
+    "metadata",
+    "cover"
+  ],
+  "navigationOrigins": [
+    "https://www.abebooks.com"
+  ],
+  "resourceOrigins": [
+    "https://www.abebooks.com",
+    "https://pictures.abebooks.com"
+  ]
+}

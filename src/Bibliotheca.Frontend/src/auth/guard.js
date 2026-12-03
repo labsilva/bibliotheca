@@ -1,12 +1,16 @@
+import { shallowRef } from 'vue'
 import { getUser, login } from './oidc'
 
 const PUBLIC_PATHS = new Set(['/oidc-callback', '/logout-callback', '/oidc-silent-renew', '/apple-icon-180.png'])
 
-// flag simples para evitar múltiplos redirects simultâneos
-let redirecting = false
+export const authNavigationError = shallowRef(null)
 
 export function installAuthGuard(router) {
+  let redirecting = false
+  let navigation = 0
   router.beforeEach(async (to) => {
+    const attempt = ++navigation
+    authNavigationError.value = null
     // 1) Rotas públicas/directas
     if (to.meta?.public || PUBLIC_PATHS.has(to.path)) return true
 
@@ -24,16 +28,21 @@ export function installAuthGuard(router) {
     // 2) Se vem com ?code=...&state=..., é o callback do OIDC (alguns IdP chamam a outras rotas)
     if (to.query && to.query.code && to.query.state) return true
 
-    // 3) Já autenticado?
-    const user = await getUser({ redirectOnExpiry: false })
-    const isLogged = !!(user && !user.expired)
-    if (isLogged) return true
+    let user
+    try {
+      user = await getUser({ redirectOnExpiry: false })
+    } catch {
+      if (attempt === navigation) authNavigationError.value = to.fullPath
+      return false
+    }
+    if (user && !user.expired) return true
 
-    // 4) Evitar loops: só disparar login 1x por navegação
     if (redirecting) return false
     redirecting = true
     try {
       await login(to.fullPath)
+    } catch {
+      if (attempt === navigation) authNavigationError.value = to.fullPath
     } finally {
       redirecting = false
     }

@@ -5,6 +5,7 @@ using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Fetchers;
 using Bibliotheca.Backend.Models;
 using Bibliotheca.Backend.Services;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -14,6 +15,15 @@ namespace Bibliotheca.Backend.Tests;
 
 public class CatalogueTests
 {
+    private sealed class DenyAuthorization : IAuthorizationService
+    {
+        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource, string policyName) =>
+            Task.FromResult(AuthorizationResult.Failed());
+
+        public Task<AuthorizationResult> AuthorizeAsync(ClaimsPrincipal user, object? resource,
+            IEnumerable<IAuthorizationRequirement> requirements) => Task.FromResult(AuthorizationResult.Failed());
+    }
+
     [Fact]
     public async Task DetailsReturnOnlyCurrentUsersReadingDataAndShelves()
     {
@@ -23,13 +33,14 @@ public class CatalogueTests
 
         var response = await controller.DetailsAsync(db, book.BookId, default);
 
-        var details = Assert.IsType<BooksController.BookDetailsViewModel>(Assert.IsType<OkObjectResult>(response).Value);
+        var details = Assert.IsType<BooksController.BookDetailsViewModel>(Assert.IsType<OkObjectResult>(response.Result).Value);
         Assert.Equal(book.BookId, details.Book.BookId);
-        var personal = Assert.IsType<UserBook>(details.UserBook);
+        var personal = Assert.IsType<BooksController.ReaderBookDetails>(details.UserBook);
         Assert.Equal(alice.Comments, personal.Comments);
-        Assert.Equal(alice.Shelve.ShelveName, Assert.Single(Assert.IsType<Shelve[]>(details.Shelves)).ShelveName);
+        Assert.Equal(alice.Shelve.ShelveName, Assert.Single(details.Shelves).ShelveName);
         Assert.NotEqual(bob.Comments, personal.Comments);
-        Assert.IsType<NotFoundResult>(await controller.DetailsAsync(db, book.BookId + 1, default));
+        var missing = await controller.DetailsAsync(db, book.BookId + 1, default);
+        Assert.IsType<NotFoundResult>(missing.Result);
     }
 
     [Fact]
@@ -248,6 +259,26 @@ public class CatalogueTests
         Assert.Equal(1, await db.Collections.CountAsync());
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public async Task ImportStoresCoverWhenPublisherIsMissing(string? publisherName)
+    {
+        await using var db = await CreateDatabaseAsync();
+        var service = new StoreFetchedBookService(db, NullLogger<StoreFetchedBookService>.Instance, NoAuthorPhotoLookup.Instance);
+        var import = ImportedBook("9780140328721", "Fantasy", "120");
+        import.Book.PublishedBy = publisherName!;
+
+        var result = await service.ExecuteAsync(import);
+        db.ChangeTracker.Clear();
+
+        Assert.True(result.Result);
+        var book = await db.Books.Include(row => row.Publisher).Include(row => row.BookCover).SingleAsync();
+        Assert.Null(book.Publisher);
+        Assert.Equal(new byte[] { 120 }, book.BookCover!.Cover);
+        Assert.Empty(await db.Publishers.ToListAsync());
+    }
+
     [Fact]
     public async Task CollectionAndSeriesDetailsIncludePersonalReadingStatus()
     {
@@ -383,9 +414,9 @@ public class CatalogueTests
         var library = new LibrariesController { ControllerContext = ContextFor("alice") };
 
         var firstAuthorPage = Assert.IsType<AuthorDetailsModel>(Assert.IsType<OkObjectResult>(
-            await authors.DetailsAsync(db, author.AuthorId, default, page: 0, size: 1)).Value);
+            await authors.DetailsAsync(db, new DenyAuthorization(), author.AuthorId, default, page: 0, size: 1)).Value);
         var secondAuthorPage = Assert.IsType<AuthorDetailsModel>(Assert.IsType<OkObjectResult>(
-            await authors.DetailsAsync(db, author.AuthorId, default, page: 1, size: 1)).Value);
+            await authors.DetailsAsync(db, new DenyAuthorization(), author.AuthorId, default, page: 1, size: 1)).Value);
         Assert.Equal(2, firstAuthorPage.BooksTotal);
         Assert.Equal(first.BookId, Assert.Single(firstAuthorPage.Books).Id);
         Assert.Equal(second.BookId, Assert.Single(secondAuthorPage.Books).Id);
@@ -406,7 +437,7 @@ public class CatalogueTests
         Assert.Equal(1, bobPage.Total);
         Assert.Empty(bobPage.Items);
         Assert.IsType<BadRequestObjectResult>(
-            await authors.DetailsAsync(db, author.AuthorId, default, page: -1, size: 1));
+            await authors.DetailsAsync(db, new DenyAuthorization(), author.AuthorId, default, page: -1, size: 1));
     }
 
     [Fact]
@@ -498,12 +529,12 @@ public class CatalogueTests
 
         var index = Assert.IsType<OkObjectResult>(await authors.IndexAsync(db, default));
         var author = Assert.Single(Assert.IsType<AuthorIndexItem[]>(index.Value));
-        var response = Assert.IsType<OkObjectResult>(await authors.DetailsAsync(db, author.AuthorId, default));
+        var response = Assert.IsType<OkObjectResult>(await authors.DetailsAsync(db, new DenyAuthorization(), author.AuthorId, default));
         var details = Assert.IsType<AuthorDetailsModel>(response.Value);
         Assert.Equal("Roald Dahl", details.Name);
         Assert.Equal(book.BookId, Assert.Single(details.Books).Id);
         Assert.Equal("Unread", Assert.Single(details.Books).Status);
-        Assert.IsType<NotFoundResult>(await authors.DetailsAsync(db, -1, default));
+        Assert.IsType<NotFoundResult>(await authors.DetailsAsync(db, new DenyAuthorization(), -1, default));
 
         var fullExport = Assert.IsType<OkObjectResult>(await catalogue.ListAsync(db, default));
         Assert.Equal("Roald Dahl", Assert.Single(Assert.Single(Assert.IsType<Book[]>(fullExport.Value)).Authors!).AuthorName);
@@ -527,7 +558,7 @@ public class CatalogueTests
         return new StoreFetchedBookArgs
         {
             Book = book,
-            Cover = new FetchedCover { Image = [byte.Parse(pages)], MimeType = "image/png", Url = $"https://example.invalid/{pages}.png" },
+            Cover = new FetchedCover { Success = true, Image = [byte.Parse(pages)], MimeType = "image/png", Url = $"https://example.invalid/{pages}.png" },
         };
     }
 

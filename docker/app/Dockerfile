@@ -35,7 +35,8 @@ COPY docker/playwright/server.mjs /opt/bibliotheca-browser/server.mjs
 COPY docker/playwright/egress.mjs docker/playwright/control.mjs /opt/bibliotheca-browser/
 COPY docker/web/runtime-config.mjs /opt/bibliotheca/web/runtime-config.mjs
 COPY docker/app/configure.mjs /opt/bibliotheca/app/configure.mjs
-COPY setup.mjs docker-compose.app.yml /opt/bibliotheca/setup/
+COPY docker-compose.app.yml /opt/bibliotheca/setup/
+COPY tools/setup/setup.mjs tools/setup/releases.mjs /opt/bibliotheca/setup/tools/setup/
 COPY docker/app/configure.mjs docker/app/env.example docker/app/appsettings.example.json /opt/bibliotheca/setup/docker/app/
 COPY docker/web/runtime-config.mjs /opt/bibliotheca/setup/docker/web/
 COPY docker/playwright/seccomp.json /opt/bibliotheca/setup/docker/playwright/

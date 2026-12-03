@@ -58,6 +58,18 @@ The manifest declares the provider's request pacing with and without a contact.
 `host.isbn(value)` normalizes an ISBN and `host.fail(status)` reports an
 upstream failure.
 
+## Covers from external edition imports
+
+When importing a new book from an external edition, the importer tries the
+selected edition's cover URL using the provider's approved resource origins.
+If that download fails and the edition has a valid ISBN, the normal ISBN
+cover providers are tried. An edition can still be imported if no cover is
+available.
+
+The image hosts in the bundled manifests are available by default. When
+setting an explicit resource-origin override, include the image host for
+the provider if covers from that host should be downloaded.
+
 ## Author biographies
 
 The `authorBiography` operation receives a name and up to three known editions.
@@ -70,7 +82,27 @@ The package declares its credit selectors and URL identity patterns in
 `authorRefresh` settings define source priority, fallback and when a
 biography can replace an existing one.
 Goodreads fills a missing biography after the other sources have been tried.
-Wook and Bertrand can also supply a photo URL from an approved resource origin.
+Goodreads, Wook and Bertrand can supply a photo URL from an approved
+resource origin. For Goodreads, allow `https://images.gr-assets.com` in any
+explicit resource-origin override to accept portraits hosted there.
+
+## Goodreads metadata and author profiles
+
+Goodreads verifies an edition's ISBN before returning book metadata, its cover
+or evidence for an author lookup. Book details can come from the edition panel
+or an ISBN-matched structured book record. Author profiles can return a
+biography and portrait after the writer's credit is verified on that edition.
+If you override Goodreads resource origins, include
+`https://dryofg8nmyqjw.cloudfront.net` to allow covers served by that CDN.
+
+For a custom installation, copy the complete `extractors/goodreads` package
+and restart the API. To roll back, restore the previous package and restart.
+Run these commands with the deployment's browser settings:
+
+```sh
+dotnet Bibliotheca.Backend.dll extractors check goodreads metadata --isbn 9780439708180
+dotnet Bibliotheca.Backend.dll extractors check goodreads authorBiography --name "J.K. Rowling" --isbn 9780439708180
+```
 
 ## Compatibility with existing data
 
@@ -87,6 +119,68 @@ integrated image deployment, run `docker compose -f docker-compose.app.yml resta
 ID before and after the restart and verify an ISBN lookup and cover import.
 Restore the previous script and restart to roll back. To return to the
 previous configuration, set `Extractors__Providers__bertrand__Enabled=false` and restart the API.
+
+## AbeBooks
+
+The bundled `abebooks` package looks up metadata and covers by ISBN-13.
+It requires no credentials. It verifies the ISBN against the edition's
+structured data before returning metadata or downloading its cover.
+
+To install or update it in a custom package directory, copy the complete
+`extractors/abebooks` directory and restart the API. To roll back, restore
+the previous package or set `Extractors__Providers__abebooks__Enabled=false`
+and restart the API.
+
+### Install a package without cloning the repository
+
+From the directory containing `docker-compose.app.yml`, download and run the
+installer with Node.js 22 or later. It writes the named package to
+`./extractors/<name>/`. Pass `--ref` with a branch, tag or commit to select
+a version, including when restoring an earlier release. Without `--ref`, an
+interactive run prompts for `master` (stable), `development` (testing) or
+another Git reference. Press Enter to accept `master`, which is also the
+default for non-interactive runs.
+
+```sh
+curl -fsSLo install-extractor.mjs https://raw.githubusercontent.com/labsilva/bibliotheca/development/tools/install-extractor/install-extractor.mjs
+node install-extractor.mjs abebooks
+```
+
+On a host without Node.js, run the downloaded script with Docker and keep
+`-it` enabled for the prompts.
+
+```sh
+docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work node:22-alpine node install-extractor.mjs abebooks
+```
+
+When the installer asks to update `docker-compose.app.yml`, answer yes to add
+the read-only mount under `services.bibliotheca.volumes`. Pass `--compose` to
+approve the update in a non-interactive shell. If you decline, the installer
+prints the mount for you to add manually. For a customized Compose file
+that the installer cannot edit, add the mount to that list manually.
+
+```yaml
+      - ./extractors/abebooks:/app/bundled-extractors/abebooks:ro
+```
+
+The other packages bundled in the image remain available. This mount uses the default
+package directory. If you have set `Extractors__Directory`, mount the package
+as an immediate child of that directory.
+
+Recreate the API and web containers after adding the mount or reinstalling
+the package so Docker binds the current package directory.
+
+```sh
+docker compose -f docker-compose.app.yml up -d --no-build --no-deps --force-recreate bibliotheca web
+```
+
+Run these checks from the application content directory to verify the
+provider with the deployment's browser settings.
+
+```sh
+dotnet Bibliotheca.Backend.dll extractors check abebooks metadata --isbn 9789896600495
+dotnet Bibliotheca.Backend.dll extractors check abebooks cover --isbn 9789896600495
+```
 
 ## Version 1 contract
 
@@ -191,6 +285,19 @@ script, then verify persistence by running the normal application flow.
 
 ## Diagnose an extraction
 
+Browser and API packages emit the same structured completion event in the backend
+logs with the provider, operation, runtime, outcome, duration and a classified
+failure reason when available. The completion event contains no search input,
+credentials or upstream URLs.
+
+The .NET meter `Bibliotheca.Extractors` exposes
+`bibliotheca.extractors.executions` and `bibliotheca.extractors.duration` (ms)
+with the same provider, operation, runtime and outcome dimensions. Attach a
+.NET metrics listener to the backend process to collect these instruments.
+The backend logs retain the completion events according to the existing log
+rotation configuration.
+
+
 In Development, set `Playwright__CaptureScreenshotsOnFailure=true` to save a
 PNG of the current browser viewport when an extraction throws. The default
 directory is `data/playwright-diagnostics` under the backend content root.
@@ -207,6 +314,25 @@ logger to Debug to see evaluation timing and policy decisions, or Trace to
 include host operation names and response lengths. The logs omit page
 contents and credentials.
 
+For a search form that navigates the main frame, use `host.fill(selector, value)`
+and `host.submit(selector)`. Submission presses Enter and waits for the
+destination document under the same navigation policy as `host.goto`. For optional content,
+`host.waitForSelector(selector, timeoutMs)` returns false if the element
+does not become visible within the requested wait (1–10,000 ms).
+
+Browser packages may call `await host.report?.(code)` before returning no
+result. Supported codes are `page_unavailable`, `no_candidates`,
+`edition_not_verified`, `metadata_missing`, `title_missing`, and
+`cover_missing`. The backend translates these codes into readable messages,
+adds the latest navigation status when available, and lists each failed
+provider under **Settings → Imports → Failed ISBNs**. Provide a reason code
+only and keep upstream content out of the report.
+
+Goodreads logs its homepage, ISBN form submission, edition navigation, and edition
+details at Information level. Each completed step
+includes elapsed time and, for navigation, the HTTP status when available.
+The CLI sends these lines to stderr and writes its JSON summary to stdout.
+
 The VM runs on a dedicated thread, while asynchronous browser operations
 run separately. This keeps the Jint allocation budget independent of
 HTML and network processing on the host. Up to four evaluations can run
@@ -221,20 +347,20 @@ browser extractor tests with local network fixtures.
 
 The manifest declares what a package can request. Deployment policy can
 restrict operations and origins. The API shares
-the following limits across browser and API extractors. Set lower ceilings
+the following limits across browser and API extractors. Configure these limits
 under `Extractors:Limits` using settings such as
 `Extractors__Limits__ConcurrentExecutions=2`.
 
-| Setting | Default and maximum |
+| Setting | Default (and maximum unless specified) |
 | --- | ---: |
 | `ConcurrentExecutions` | 4 |
 | `ConcurrentRequests` | 8 |
 | `ApiRequests` per execution | 48 |
-| `BrowserRequests` per execution | 128 |
+| `BrowserRequests` per execution | 128, maximum 512 |
 | `ResponseBytes` per non-image response | 2,097,152 |
 | `CoverBytes` per image response | 5,242,880 |
 | `ApiTimeoutSeconds` | 60 |
-| `BrowserTimeoutSeconds` | 15 |
+| `BrowserTimeoutSeconds` | 15 seconds, maximum 120 seconds |
 
 The per-package request interval defaults to 25 ms. Set
 `Extractors__Limits__MinimumRequestIntervalMs` between 25 and 60,000 ms

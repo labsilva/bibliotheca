@@ -10,6 +10,10 @@
   "resourceOrigins": [
     "https://www.googleapis.com"
   ],
+  "optionalResourceOrigins": [
+    "https://books.google.com",
+    "https://books.googleusercontent.com"
+  ],
   "api": {
     "providerId": "googleBooks",
     "name": "Google Books",

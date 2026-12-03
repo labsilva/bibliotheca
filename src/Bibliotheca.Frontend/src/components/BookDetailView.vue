@@ -39,7 +39,16 @@
           </div>
         </div>
         <div class="actions">
-          <button disabled title="Editing is unavailable">✎</button>
+          <WishlistToggle :key="book.book.bookId" :wishlist="wishlist" :book-id="book.book.bookId"
+                          :isbn="book.book.isbn" icon-only />
+          <template v-if="book.canManage">
+            <input ref="coverInput" type="file" accept="image/jpeg,image/png,image/webp" hidden
+                   @change="selectCover" />
+            <button type="button" :disabled="saving.cover || saving.refresh" title="Upload cover"
+                    aria-label="Upload cover" @click="coverInput?.click()">
+              <font-awesome-icon :icon="faImage" aria-hidden="true" />
+            </button>
+          </template>
           <button :disabled="saving.refresh" title="Refresh metadata" @click="emit('refresh')">
             <font-awesome-icon icon="fa-solid fa-refresh" />
             {{ saving.refresh ? '…' : '' }}
@@ -62,6 +71,7 @@
       </div>
     </div>
 
+    <p v-if="saving.cover" role="status">Uploading cover…</p>
     <p v-if="saving.refresh" role="status">Refreshing book metadata…</p>
     <p v-if="actionError" role="alert">{{ actionError }}</p>
     <div class="body">
@@ -125,7 +135,11 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import WishlistToggle from '@/components/WishlistToggle.vue'
+import { useWishlist } from '@/composables/useWishlist.js'
+
+import { faImage } from '@fortawesome/free-solid-svg-icons'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import TagPicker from '@/components/TagPicker.vue'
 import ContributorsList from '@/components/ContributorsList.vue'
@@ -135,13 +149,23 @@ import SeriesButton from '@/components/SeriesButton.vue';
 import BookRating from '@/components/BookRating.vue'
 import CommentBox from '@/components/CommentBox.vue'
 
+const wishlist = useWishlist()
+
 const props = defineProps({
   book: { type: Object, required: true },
   saving: { type: Object, required: true },
   actionError: { type: String, default: '' },
 })
-const emit = defineEmits(['status', 'shelf', 'rate', 'comment', 'tag', 'delete', 'refresh'])
+const emit = defineEmits(['status', 'shelf', 'rate', 'comment', 'tag', 'delete', 'refresh', 'upload-cover'])
 const confirmOpen = defineModel('confirmOpen', { type: Boolean, default: false })
+
+const coverInput = ref(null)
+function selectCover(event) {
+  const input = event.target
+  const image = input.files?.[0]
+  input.value = ''
+  if (image) emit('upload-cover', image)
+}
 
 const flagUrl = computed(() => props.book.flagUrl)
 const currentShelf = computed(() => props.book.userBook?.shelve?.shelveName ?? 'Unshelved')

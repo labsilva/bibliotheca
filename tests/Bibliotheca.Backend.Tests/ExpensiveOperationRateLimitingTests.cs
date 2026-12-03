@@ -13,6 +13,8 @@ namespace Bibliotheca.Backend.Tests;
 public sealed class ExpensiveOperationRateLimitingTests
 {
     [Theory]
+    [InlineData("POST", "/api/wishlist", true)]
+    [InlineData("GET", "/api/wishlist", false)]
     [InlineData("GET", "/api/external-editions/search", true)]
     [InlineData("PUT", "/api/fetch/isbn", true)]
     [InlineData("POST", "/api/imports/123/retry", true)]

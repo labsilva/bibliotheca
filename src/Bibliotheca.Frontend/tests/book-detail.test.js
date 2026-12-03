@@ -9,10 +9,10 @@ vi.mock('@/lib/http.js', () => ({
   default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), delete: vi.fn() },
 }))
 
-function bookResponse(id) {
+function bookResponse(id, modifiedOn) {
   return {
     data: {
-      book: { bookId: id, tags: [] },
+      book: { bookId: id, tags: [], modifiedOn },
       userBook: { rating: 2, comments: '', readingStatus: 'Unread', shelve: { shelveName: 'Main shelf' } },
       shelves: [{ shelveName: 'Main shelf' }, { shelveName: 'Second shelf' }],
     },
@@ -37,17 +37,23 @@ describe('book details and catalogue queries', () => {
   afterEach(() => scope.stop())
 
   it('refreshes the selected book and reloads its details after completion', async () => {
+    const get = api.get.getMockImplementation()
+    let modifiedOn = '2026-01-01T10:00:00Z'
+    api.get.mockImplementation(url => url === '/api/books/2'
+      ? Promise.resolve(bookResponse(2, modifiedOn))
+      : url === '/api/catalogue-refresh/batch'
+        ? Promise.resolve({ data: { completedAtUtc: '2026-01-01', items: [{ status: 'updated' }] } })
+        : get(url))
     const detail = scope.run(() => useBookDetail(2))
     await flushPromises()
+    expect(detail.book.value.coverUrl).toContain('/cover?v=2026-01-01T10%3A00%3A00Z')
     api.post.mockResolvedValueOnce({ data: { id: 'batch' } })
-    const get = api.get.getMockImplementation()
-    api.get.mockImplementation(url => url === '/api/catalogue-refresh/batch'
-      ? Promise.resolve({ data: { completedAtUtc: '2026-01-01', items: [{ status: 'updated' }] } })
-      : get(url))
+    modifiedOn = '2026-01-01T11:00:00Z'
     expect(await detail.refreshMetadata()).toBe(true)
     expect(api.post).toHaveBeenCalledWith('/api/catalogue-refresh/books/2', {}, expect.any(Object))
     expect(api.get).toHaveBeenCalledWith('/api/catalogue-refresh/batch', expect.any(Object))
     expect(api.get.mock.calls.filter(([url]) => url === '/api/books/2')).toHaveLength(2)
+    expect(detail.book.value.coverUrl).toContain('/cover?v=2026-01-01T11%3A00%3A00Z')
   })
 
   it('reports a failed refresh without discarding the book', async () => {

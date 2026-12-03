@@ -1,3 +1,8 @@
+async function noMatch(host, reason) {
+    await host.report?.(reason);
+    return null;
+}
+
 function isbn13CheckDigit(prefix) {
     const sum = [...prefix].reduce((total, digit, index) => total + Number(digit) * (index % 2 ? 3 : 1), 0);
     return String((10 - sum % 10) % 10);
@@ -57,12 +62,16 @@ async function readProduct(host, isbn) {
     const title = await firstText("caption p.font-medium, caption [itemprop='name']") ?? await firstText("h1");
     if ((isbn && normalizedIsbn(actual) !== isbn) || !title) return null;
 
-    const byline = ".authors, .author, .product-author, [itemprop='author'], [class*='product-author']";
+    const authorBlock = ":is(.authors, .author, .product-author, [itemprop='author'], [class*='product-author'])";
+    const captionByline = "table:has(caption p.font-medium, caption p.authors) > caption " + authorBlock;
+    const headerByline = ".description-container:has(h1) " + authorBlock;
+    const caption = (await host.text(captionByline))[0];
+    const byline = clean(caption) ? captionByline : headerByline;
     const excluded = ":not(:is(.illustrator, [itemprop='illustrator'], [data-role='illustrator' i], .illustrator *, [itemprop='illustrator'] *, [data-role='illustrator' i] *))";
-    const rawByline = (await host.text(byline))[0];
+    const rawByline = byline === captionByline ? caption : (await host.text(headerByline))[0];
     const credit = /(?:^|[;\n])\s*(?:ilustra(?:ção|ções|dor(?:a|es|as)?)|illustrat(?:ion|ors?))\s*:/i;
     const names = rawByline?.split(credit)[0];
-    const authors = (await host.text(":is(" + byline + ") a[href*='/autor/']" + excluded))
+    const authors = (await host.text(byline + " a:is([href^='#author-'], [href*='/autor/'])" + excluded))
         .map(clean).filter(name => name && (!credit.test(rawByline ?? "") || clean(names)?.includes(name)));
     const structured = authors.length > 0;
     if (!structured) {
@@ -101,16 +110,17 @@ async function extract(host, operation, input) {
     if (operation === "authorBiography") return await extractBiography(host, input);
     return await findProduct(host, input, async () => {
         const product = await readProduct(host, input);
-        if (!product || operation === "cover" &&
-            (!product.image || !await host.downloadImage(product.image, "navigate"))) return null;
+        if (!product) return null;
+        if (operation === "cover" && (!product.image || !await host.downloadImage(product.image, "navigate")))
+            return noMatch(host, "cover_missing");
         return product.metadata;
     });
 }
 
 async function findProduct(host, isbn, read) {
     const search = await host.goto(origin + "/pesquisa?keyword=" + isbn);
-    if (!search) return null;
-    if (productAddress(search)) return await read(search);
+    if (!search) return noMatch(host, "page_unavailable");
+    if (productAddress(search)) return await read(search) ?? noMatch(host, "edition_not_verified");
 
     const results = "#search-results, .search-results, #product-list, .product-list, .product-listing";
     const resultLinks = " a[href]:not(:is(header *, footer *, nav *, aside *))";
@@ -129,7 +139,7 @@ async function findProduct(host, isbn, read) {
         const result = await read(actual);
         if (result) return result;
     }
-    return null;
+    return noMatch(host, candidates.size ? "edition_not_verified" : "no_candidates");
 }
 
 

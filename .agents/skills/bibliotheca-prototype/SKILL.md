@@ -7,7 +7,7 @@ description: Build a small runnable prototype to test feasibility, compare appro
 
 Read [AGENTS.md](../../../AGENTS.md) and the [agent guide](../../../docs/agent-guide.md). Find the existing feature entry point and the nearest working example. Keep the experiment scoped to the uncertainty the user wants to resolve.
 
-Before making changes, follow the [development workflow](../../../docs/agent-guide.md#development-workflow) for the feature branch and issue association.
+Before making changes, follow the [development workflow](../../../docs/agent-guide.md#development-workflow) for the work branch, pull request target, and issue association.
 
 1. State the question and what observable result would answer it. Pick a representative input and, where it matters, one failure case. Use a reversible assumption for routine gaps and record it.
 2. Build the smallest runnable slice that answers the question. Reuse the existing path when the question is about integration. Use a fixture or temporary harness when the question is narrower. Keep experimental work out of production defaults where practical. Preserve authentication, input validation, secret handling, and existing data safeguards.

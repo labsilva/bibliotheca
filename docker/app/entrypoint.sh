@@ -8,7 +8,7 @@ fi
 case "${1:-}" in
   setup)
     shift
-    exec node /opt/bibliotheca/setup/setup.mjs --image "$@"
+    exec node /opt/bibliotheca/setup/tools/setup/setup.mjs --image "$@"
     ;;
   api)
     export Authentication__Issuer="${PUBLIC_URL%/}/"

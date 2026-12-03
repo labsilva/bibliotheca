@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Bibliotheca.Backend.Data;
+using Bibliotheca.Backend.Extractors;
 using Bibliotheca.Backend.Services;
 using Microsoft.EntityFrameworkCore;
 
@@ -54,17 +55,20 @@ public sealed class CatalogueRefreshWorker(IServiceScopeFactory scopes, ILogger<
                 var isbn = EditionIsbn.Normalize(book.Isbn);
                 if (isbn is null)
                 {
-                    var edition = await ResolveReferenceAsync(db, scope.ServiceProvider, book.BookId, timeout.Token);
-                    if (edition is null) item.Status = "unchanged";
+                    var reference = await ResolveReferenceAsync(db, scope.ServiceProvider, book.BookId, timeout.Token);
+                    if (reference is null) item.Status = "unchanged";
                     else
                     {
+                        var (providerId, edition) = reference.Value;
                         var metadata = edition.ToFetchedBook();
                         // The persisted reference identifies this edition; retain its catalogue ISBN.
                         metadata.Isbn = book.Isbn;
                         if (book.PublishedOn.HasValue && edition.Details?.PublishedOn is null)
                             metadata.PublishedOn = null;
+                        var cover = await scope.ServiceProvider.GetRequiredService<ExternalEditionCover>()
+                            .FetchAsync(providerId, edition, timeout.Token);
                         var changed = await scope.ServiceProvider.GetRequiredService<StoreFetchedBookService>().RefreshExistingAsync(book,
-                            new StoreFetchedBookArgs { Book = metadata }, timeout.Token);
+                            new StoreFetchedBookArgs { Book = metadata, Cover = cover }, timeout.Token);
                         item.Status = changed ? "updated" : "unchanged";
                     }
                 }
@@ -72,7 +76,14 @@ public sealed class CatalogueRefreshWorker(IServiceScopeFactory scopes, ILogger<
                 {
                     var fetched = await scope.ServiceProvider.GetRequiredService<FetchBookMetadataService>()
                         .ExecuteAsync(new FetchBookMetadataServiceArgs { Isbn = isbn, FailOnProviderErrors = true }, timeout.Token).WaitAsync(timeout.Token);
-                    if (!fetched.Book.Success) item.Status = "unchanged";
+                    if (!fetched.Book.Success)
+                    {
+                        var cover = await scope.ServiceProvider.GetRequiredService<FetchBookCoverService>()
+                            .ExecuteAsync(new FetchBookCoverServiceArgs { Isbn = isbn }, timeout.Token);
+                        var changed = StoreFetchedBookService.RefreshCover(book, cover);
+                        if (changed) book.ModifiedOn = DateTime.Now;
+                        item.Status = changed ? "updated" : "unchanged";
+                    }
                     else if (EditionIsbn.Normalize(fetched.Book.Isbn) != isbn)
                         throw new CatalogueRefreshException("The provider returned a different edition ISBN.");
                     else
@@ -133,7 +144,7 @@ public sealed class CatalogueRefreshWorker(IServiceScopeFactory scopes, ILogger<
         }
     }
 
-    private static async Task<ExternalEdition?> ResolveReferenceAsync(BibliothecaDbContext db,
+    private static async Task<(string ProviderId, ExternalEdition Edition)?> ResolveReferenceAsync(BibliothecaDbContext db,
         IServiceProvider services, int bookId, CancellationToken cancellationToken)
     {
         var references = await db.BookEditionReferences.AsNoTracking().Where(row => row.BookId == bookId)
@@ -146,7 +157,7 @@ public sealed class CatalogueRefreshWorker(IServiceScopeFactory scopes, ILogger<
             try
             {
                 var edition = await search.ResolveAsync(reference.ProviderId, reference.ExternalId, cancellationToken).WaitAsync(cancellationToken);
-                if (edition?.ExternalId == reference.ExternalId) return edition;
+                if (edition?.ExternalId == reference.ExternalId) return (reference.ProviderId, edition);
             }
             catch (Exception exception) when (!cancellationToken.IsCancellationRequested) { failure = exception; }
         }

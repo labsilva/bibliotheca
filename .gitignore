@@ -466,3 +466,5 @@ FodyWeavers.xsd
 /seccomp.json
 /.bibliotheca-setup-*
 /.bibliotheca-setup.lock/
+
+/src/Bibliotheca.Backend/data/logs/

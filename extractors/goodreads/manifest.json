@@ -15,7 +15,9 @@
   ],
   "optionalResourceOrigins": [
     "https://images-na.ssl-images-amazon.com",
-    "https://i.gr-assets.com"
+    "https://i.gr-assets.com",
+    "https://images.gr-assets.com",
+    "https://dryofg8nmyqjw.cloudfront.net"
   ],
   "requireAuthorEvidence": true,
   "priority": 10,

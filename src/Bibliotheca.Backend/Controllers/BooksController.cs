@@ -84,10 +84,13 @@ public class BooksController : Controller
 
     [HttpGet]
     [Route("{id}")]
-    public async Task<IActionResult> DetailsAsync(
+    [ProducesResponseType<BookDetailsViewModel>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<BookDetailsViewModel>> DetailsAsync(
         [FromServices] BibliothecaDbContext dbContext,
         int id,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromServices] IAuthorizationService? authorization = null)
     {
         var data = await dbContext
             .Books
@@ -103,51 +106,61 @@ public class BooksController : Controller
             .Where(w => w.BookId == id)
             .FirstOrDefaultAsync(cancellationToken);
 
+        if (data is null)
+            return NotFound();
+
         var username = User.GetUsername();
-        UserBook? userBook = null;
-        Shelve[]? shelves = null;
+        ReaderBookDetails? userBook = null;
+        ShelfDetails[] shelves = [];
         if (!string.IsNullOrEmpty(username))
         {
-            userBook = await dbContext
-                .UsersBooks
-                .AsNoTracking()
-                .Include(i => i.Shelve)
-                .FirstOrDefaultAsync(f => f.BookId == id &&
-                    f.User.Name == username, cancellationToken);
+            userBook = await dbContext.UsersBooks.AsNoTracking()
+                .Where(row => row.BookId == id && row.User.Name == username)
+                .Select(row => new ReaderBookDetails(row.BookId, row.ReadingStatus, row.ReadingTimestamp,
+                    row.Rating, row.Comments, row.Favorite, row.AddedToFavoritesAt, row.ModifiedOn,
+                    new ShelfDetails(row.ShelveId, row.Shelve.ShelveName)))
+                .FirstOrDefaultAsync(cancellationToken);
 
-            shelves = await dbContext
-                .Shelves
-                .AsNoTracking()
-                .Where(w => w.User.Name == username)
+            shelves = await dbContext.Shelves.AsNoTracking()
+                .Where(row => row.User.Name == username)
+                .OrderBy(row => row.ShelveName).ThenBy(row => row.ShelveId)
+                .Select(row => new ShelfDetails(row.ShelveId, row.ShelveName))
                 .ToArrayAsync(cancellationToken);
         }
 
-        if (data is not null)
-        {
-            return Ok(new BookDetailsViewModel
-            {
-                Book = data,
-                UserBook = userBook,
-                Shelves = shelves,
-            });
-        }
-        else
-        {
-            return NotFound();
-        }
+        var book = new CatalogueBookDetail(data.BookId, data.Isbn, data.Title, data.Subtitle, data.PublishedOn,
+            data.ModifiedOn, data.AdditionalData,
+            data.Authors?.Select(row => new BookAuthorDetail(row.AuthorId, row.AuthorName, row.PhotoUrl)).ToArray() ?? [],
+            data.Genres?.Select(row => new BookGenreDetail(row.BookGenreId, row.Genre)).ToArray() ?? [],
+            data.Tags.Select(row => new BookTagDetail(row.TagId, row.Tag)).ToArray(),
+            data.ExternalLinks?.Select(row => new BookLinkDetail(row.ExternalLinkId, row.Url, row.Notes)).ToArray() ?? [],
+            data.Publisher is { } publisher ? new PublisherDetail(publisher.PublisherId, publisher.Name) : null,
+            data.Collection is { } collection ? new CollectionDetail(collection.CollectionId, collection.Name) : null,
+            data.Series is { } series ? new SeriesDetail(series.SeriesId, series.Name) : null);
+        return Ok(new BookDetailsViewModel(book, userBook, shelves,
+            userBook?.ReadingTimestamp is { } timestamp ? DateOnly.FromDateTime(timestamp) : null,
+            authorization is not null &&
+                (await authorization.AuthorizeAsync(User, null, CataloguePolicies.Manage)).Succeeded));
     }
 
-    public record BookDetailsViewModel
-    {
-        public Book Book { get; init; }
-        public UserBook? UserBook { get; init; }
-        public Shelve[]? Shelves { get; init; }
+    public sealed record BookDetailsViewModel(CatalogueBookDetail Book, ReaderBookDetails? UserBook,
+        ShelfDetails[] Shelves, DateOnly? ReadingDate, bool CanManage);
 
-        /// <summary>The reader's saved calendar date, if available.</summary>
-        public DateOnly? ReadingDate => UserBook?.ReadingTimestamp is { } timestamp
-            ? DateOnly.FromDateTime(timestamp)
-            : null;
-    }
+    public sealed record CatalogueBookDetail(int BookId, string Isbn, string Title, string? Subtitle, DateTime? PublishedOn, DateTime ModifiedOn,
+        Dictionary<string, object>? AdditionalData, BookAuthorDetail[] Authors, BookGenreDetail[] Genres, BookTagDetail[] Tags,
+        BookLinkDetail[] ExternalLinks, PublisherDetail? Publisher, CollectionDetail? Collection, SeriesDetail? Series);
+
+    public sealed record ReaderBookDetails(int BookId, BookReadingStatus ReadingStatus, DateTime? ReadingTimestamp,
+        short? Rating, string? Comments, bool Favorite, DateTime? AddedToFavoritesAt, DateTime? ModifiedOn, ShelfDetails Shelve);
+
+    public sealed record ShelfDetails(int ShelveId, string ShelveName);
+    public sealed record BookAuthorDetail(int AuthorId, string AuthorName, string? PhotoUrl);
+    public sealed record BookGenreDetail(int BookGenreId, string Genre);
+    public sealed record BookTagDetail(int TagId, string Tag);
+    public sealed record BookLinkDetail(string ExternalLinkId, string Url, string Notes);
+    public sealed record PublisherDetail(int PublisherId, string Name);
+    public sealed record CollectionDetail(int CollectionId, string Name);
+    public sealed record SeriesDetail(int SeriesId, string Name);
 
     [HttpGet]
     [Route("list")]
@@ -198,6 +211,57 @@ public class BooksController : Controller
         var etag = new Microsoft.Net.Http.Headers.EntityTagHeaderValue(
             '"' + Convert.ToHexString(hash.GetHashAndReset()) + '"');
         return File(cover.Cover, cover.MimeType, lastModified: null, entityTag: etag);
+    }
+
+    private const int MaxCoverBytes = 5 * 1024 * 1024;
+
+    [HttpPut("{id}/cover")]
+    [Authorize(Policy = CataloguePolicies.Manage)]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(MaxCoverBytes + 65536)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxCoverBytes + 65536)]
+    public async Task<IActionResult> UploadCoverAsync(
+        [FromServices] BibliothecaDbContext dbContext,
+        int id,
+        [FromForm] IFormFile image,
+        CancellationToken cancellationToken)
+    {
+        if (image.Length is <= 0 or > MaxCoverBytes)
+            return BadRequest("Choose an image up to 5 MB.");
+
+        var bytes = new byte[(int)image.Length];
+        await using var stream = image.OpenReadStream();
+        await stream.ReadExactlyAsync(bytes, cancellationToken);
+        var mimeType = CoverMimeType(bytes);
+        if (mimeType is null)
+            return BadRequest("Choose a JPEG, PNG or WebP image.");
+
+        var book = await dbContext.Books.AsTracking()
+            .Include(row => row.BookCover)
+            .Include(row => row.ExternalLinks)
+            .FirstOrDefaultAsync(row => row.BookId == id, cancellationToken);
+        if (book is null)
+            return NotFound();
+
+        book.BookCover ??= new BookCover();
+        book.BookCover.Cover = bytes;
+        book.BookCover.MimeType = mimeType;
+        dbContext.RemoveRange(book.ExternalLinks.Where(link => link.Notes == "Book cover"));
+        book.ModifiedOn = DateTime.UtcNow;
+        book.ModifiedBy = User.GetUsername();
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
+
+    private static string? CoverMimeType(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.StartsWith(new byte[] { 0xff, 0xd8, 0xff }))
+            return "image/jpeg";
+        if (bytes.StartsWith(new byte[] { 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a }))
+            return "image/png";
+        if (bytes.Length >= 16 && bytes.StartsWith("RIFF"u8) && bytes[8..].StartsWith("WEBPVP8"u8))
+            return "image/webp";
+        return null;
     }
 
     [HttpPut]

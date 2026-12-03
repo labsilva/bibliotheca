@@ -112,6 +112,16 @@ export function useBookDetail(id) {
     })
   }
 
+  function uploadCover(image) {
+    return save('cover', 'Could not upload the cover. Choose a JPEG, PNG or WebP image up to 5 MB.', async (current, bookId) => {
+      const form = new FormData()
+      form.append('image', image)
+      await api.put(`/api/books/${bookId}/cover`, form, { signal: lifecycle.signal })
+      if (active && book.value === current)
+        Object.assign(current, await getBookById(bookId, lifecycle.signal))
+    })
+  }
+
   function refreshMetadata() {
     return save('refresh', 'Could not refresh book metadata. Please try again.', async (current, bookId) => {
       const { data } = await api.post(`/api/catalogue-refresh/books/${bookId}`, {}, { signal: lifecycle.signal })
@@ -143,6 +153,6 @@ export function useBookDetail(id) {
 
   return {
     book, loading, error, actionError, saving,
-    saveReadingStatus, saveShelf, saveRating, saveComments, saveTag, removeBook, refreshMetadata,
+    saveReadingStatus, saveShelf, saveRating, saveComments, saveTag, removeBook, refreshMetadata, uploadCover,
   }
 }

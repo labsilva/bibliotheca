@@ -50,8 +50,9 @@ function renew() {
 oidc.events.addAccessTokenExpired(async () => {
   if (!ending && navigator.onLine) {
     try {
-      const user = await getUser()
-      if (user?.expired) await login()
+      // A background timer should not take the reader away from the current page.
+      // Protected navigation can ask for sign-in when the session is no longer valid.
+      await getUser({ redirectOnExpiry: false })
     } catch {
       // A foreground request retries after a transient network failure.
     }

@@ -35,6 +35,8 @@
               <span v-else>{{ source.name }}</span>
             </li>
           </ul>
+          <WishlistToggle v-if="edition.sources.length" :wishlist="wishlist" :book-id="edition.bookId ?? undefined"
+                          :isbn="edition.isbn ?? undefined" :source="edition.sources[0]" />
           <template v-if="edition.bookId && initialShelfId == null">
             <p>Already in catalogue</p>
             <RouterLink :to="bookRoute(edition.bookId)" @click="emit('open-book')">Open book</RouterLink>
@@ -65,6 +67,10 @@
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '@/lib/http.js'
+import WishlistToggle from '@/components/WishlistToggle.vue'
+import { useWishlist } from '@/composables/useWishlist.js'
+
+const wishlist = useWishlist()
 
 const props = defineProps({ initialShelfId: Number })
 const emit = defineEmits(['busy', 'queued', 'open-book'])

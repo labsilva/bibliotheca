@@ -158,11 +158,19 @@ public class FetchBookTests
         var result = await metadata.ExecuteAsync(new FetchBookMetadataServiceArgs { Isbn = isbn }, cancellation.Token);
 
         Assert.Equal(isbn, result.Isbn);
-        Assert.Same(book, result.Book);
+        Assert.Equal(hasBook, result.Book.Success);
+        if (hasBook)
+            Assert.Same(book, result.Book);
+        else
+            Assert.NotEmpty(result.Book.FailedAttempts);
         Assert.Equal(hasBook && hasCover, result.Success);
         if (hasBook)
         {
-            Assert.Same(cover, result.Cover);
+            Assert.Equal(hasCover, result.Cover.Success);
+            if (hasCover)
+                Assert.Same(cover, result.Cover);
+            else
+                Assert.Equal(2, result.Cover.FailedAttempts.Count);
             Assert.Equal((isbn, cancellation.Token), Assert.Single(unavailable.Requests));
             Assert.Equal((isbn, cancellation.Token), Assert.Single(fallback.Requests));
         }

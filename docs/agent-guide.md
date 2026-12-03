@@ -31,21 +31,54 @@ Choose checks based on the affected layers and the issue's acceptance criteria. 
 
 ## Development workflow
 
-- Before editing, inspect the current branch and working tree. Continue on the
-  matching `feature/<feature-name>` branch if one exists. For new work, create
-  a `feature/<feature-name>` branch from `origin/master`. Use a short,
-  descriptive name such as `feature/barcode-scanner` and preserve existing edits.
-- Prefer an associated GitHub issue. Use the issue supplied by the user or look
-  for a matching open issue before creating one. Continue development if no issue
-  is available. Create an issue only when authorized.
-- When opening a pull request, use `master` as the base and reference the
-  associated issue when one exists.
+Before editing, inspect the branch and working tree and preserve existing
+edits. Reuse the matching work branch when it exists. For new work, use a short,
+descriptive name and start from the current integration branch shown below.
+
+| Branch | Start from | Pull request target |
+| --- | --- | --- |
+| `feature/<name>` | `origin/development` | `development` |
+| `fix/<name>` | `origin/development` | `development` |
+| `hotfix/<name>` | `origin/master` | `master` |
+| `development` | Long-lived integration branch | `master` when ready to promote |
+
+`master` is the stable line. Use merge commits for promotions from
+`development` to `master` and for synchronizing `master` back into
+`development` so both long-lived branches retain shared ancestry. After
+merging a hotfix into `master`, open a synchronization PR into
+`development`. If production needs only the fix and `master` already includes
+unreleased changes, base the hotfix on the deployed tag. Publish the patch
+from that hotfix commit and bring the fix into both long-lived branches.
+
+Prefer an associated GitHub issue. Use the issue supplied by the user or look
+for a matching open issue. Continue if none is available, and create one only
+when authorized. Reference the associated issue in the pull request.
+
+After validating completed development on a branch other than `development` or
+`master`, commit the changes for the task and push the branch to the repository
+remote. Verify the commit is available remotely before reporting delivery.
+Follow explicit instructions to keep changes local. Opening or merging a pull
+request, deleting a branch, and updating an issue require separate authorization.
+
+### Releases
+
+1. Promote `development` to `master` through a PR.
+2. Tag the selected commit `vX.Y.Z-rc.1` and publish a GitHub pre-release.
+   Test the resulting image on the target deployment.
+3. If a correction is needed, integrate it and publish the next release
+   candidate, such as `vX.Y.Z-rc.2`. When a candidate passes, publish
+   `vX.Y.Z` from the exact commit tested.
+
+The [release workflow](../.github/workflows/release.yml) validates the tagged
+commit and builds the images on publication. Pre-releases and stable releases
+use separate tags. The current workflow rebuilds images for each tag. To
+deploy the exact image tested, promote the tested registry digest.
 
 ## Working from GitHub
 
 Use `$bibliotheca-issues` to list open issues or retrieve an issue by number. The skill reads the live backlog with authenticated GitHub CLI (`gh`) against `labsilva/bibliotheca`, including comments and sub-issues where relevant.
 
-Use `$bibliotheca-deliver` to implement and validate the change. Pass the selected issue number when available. An authorized delivery also updates the applicable GitHub Projects status, posts a report and closes the issue once the work is published and the acceptance criteria are met. State the scope of publication and GitHub updates in the request.
+Use `$bibliotheca-deliver` to implement and validate the change. Pass the selected issue number when available. An authorized delivery also updates the applicable GitHub Projects status, posts a report and closes the issue once the work is published and the acceptance criteria are met. Specify any additional GitHub updates in the request.
 
 ## Official .NET skills
 

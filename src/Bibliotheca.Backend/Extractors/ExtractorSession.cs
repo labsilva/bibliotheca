@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Bibliotheca.Backend.Fetchers;
 using Microsoft.Playwright;
@@ -8,10 +9,12 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     ExtractorManifest manifest, string operation, CancellationToken token, ILogger? logger, ExtractorExecutionPolicy policy)
 {
     internal const string HostBindings = """
-        goto: async url => parse(await call("goto", url, "")),
+        report: async code => parse(await call("report", code, "")),
+        goto: async (url, stage = "") => parse(await call("goto", url, stage)),
+        submit: async (selector, stage = "") => parse(await call("submit", selector, stage)),
         fill: async (selector, value) => parse(await call("fill", selector, value)),
-        click: async selector => parse(await call("click", selector, "")),
-        waitForSelector: async selector => parse(await call("waitForSelector", selector, "")),
+        click: async (selector, stage = "") => parse(await call("click", selector, stage)),
+        waitForSelector: async (selector, timeoutMs = "") => parse(await call("waitForSelector", selector, String(timeoutMs))),
         text: async selector => parse(await call("text", selector, "")),
         attribute: async (selector, name) => parse(await call("attribute", selector, name)),
         json: async (selector, path) => parse(await call("json", selector, JSON.stringify(path))),
@@ -38,6 +41,23 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     private Exception? networkFailure;
     private Exception? fatalNetworkFailure;
 
+    private string? outcome;
+    private int? navigationStatus;
+
+    internal string NoMatchReason
+    {
+        get
+        {
+            var reason = navigationStatus switch
+            {
+                202 or 204 => "Upstream did not provide a usable page",
+                404 or 410 when outcome is null or "Could not open the page" => "Page not found",
+                _ => outcome ?? "No match reported by the extractor"
+            };
+            return navigationStatus is { } status ? $"{reason} (HTTP {status})" : reason;
+        }
+    }
+
     public Uri? Source
     {
         get
@@ -60,6 +80,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     }
     public FetchedCover? Cover { get; private set; }
     public HttpRequestException? RequestFailure { get; private set; }
+    internal Exception? HostFailure { get; private set; }
     public Exception? NetworkFailure => Volatile.Read(ref networkFailure) ?? FatalNetworkFailure;
     public Exception? FatalNetworkFailure => Volatile.Read(ref fatalNetworkFailure);
     public System.Collections.Concurrent.ConcurrentDictionary<Uri, byte> Visited { get; } = new();
@@ -69,7 +90,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     {
         if (client is null)
         {
-            page.Response += (_, response) => ObserveNativeResponse(response);
+            page.Response += (_, response) => ObserveNativeResponse(response, logDiagnostics: true);
             await AttachResponsePolicyAsync(page, cover: false);
             await context.RouteAsync("**/*", RouteNativeAsync);
             return;
@@ -103,8 +124,8 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     {
         if (Interlocked.CompareExchange(ref fatalNetworkFailure, error, null) is null)
         {
-            logger?.LogWarning("Extractor {ExtractorId} {Operation} stopped by browser network policy: {FailureType}",
-                manifest.Id, operation, error.GetType().Name);
+            logger?.LogWarning("Extractor {ExtractorId} {Operation} stopped by browser network policy: {FailureType} ({FailureReason})",
+                manifest.Id, operation, error.GetType().Name, error.Message);
             _ = CloseFailedContextAsync();
         }
     }
@@ -155,7 +176,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         }
     }
 
-    private void ObserveNativeResponse(IResponse response)
+    private void ObserveNativeResponse(IResponse response, bool logDiagnostics = false)
     {
         if (coverRequest is { } image && Uri.TryCreate(response.Url, UriKind.Absolute, out var coverUrl) && coverUrl == image)
             ObserveStatus(response.Status);
@@ -164,7 +185,21 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         if (!request.IsNavigationRequest || request.Frame != page.MainFrame ||
             !Uri.TryCreate(response.Url, UriKind.Absolute, out var url) || !AllowsNavigation(url)) return;
 
+        navigationStatus = response.Status;
         ObserveStatus(response.Status);
+        if (logDiagnostics && response.Status == 202)
+        {
+            var wafAction = response.Headers.GetValueOrDefault("x-amzn-waf-action") switch
+            {
+                "challenge" => "challenge",
+                "captcha" => "captcha",
+                null => "absent",
+                _ => "other"
+            };
+            logger?.LogInformation(
+                "Extractor {ExtractorId} {Operation} received HTTP 202 from {Host} (x-amzn-waf-action: {WafAction})",
+                manifest.Id, operation, url.IdnHost, wafAction);
+        }
         if (response.Ok && response.Headers.TryGetValue("content-type", out var contentType) &&
             contentType.Split(';', 2)[0].Trim().ToLowerInvariant() is "text/html" or "application/xhtml+xml")
             nativeDocuments.TryAdd(url, 0);
@@ -232,6 +267,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
                 await route.FulfillAsync(new() { Status = 200, ContentType = "text/html", Body = "<!doctype html>" });
                 return;
             }
+            if (mainNavigation) navigationStatus = response.Status;
             if ((mainNavigation || downloadingCover) && response.Status >= 400 && response.Status is not (404 or 410))
                 RequestFailure = new HttpRequestException("Extractor upstream request failed.", null,
                     (System.Net.HttpStatusCode)response.Status);
@@ -301,10 +337,52 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     private async Task<string> ExecuteHostCallAsync(string method, string input, string argument)
     {
         logger?.LogTrace("Extractor {ExtractorId} {Operation} starting host call {Method}", manifest.Id, operation, method);
-        var result = await DispatchAsync(method, input, argument);
+        var stage = (method, argument) switch
+        {
+            ("goto", "homepage") => "homepage",
+            ("submit", "isbn-search") => "submit ISBN search",
+            ("goto", "edition") => "open edition",
+            ("click", "edition-details") => "open edition details",
+            _ => null
+        };
+        var navigationStage = stage is not null && method is ("goto" or "submit");
+        if (navigationStage) navigationStatus = null;
+        var started = Stopwatch.GetTimestamp();
+        if (stage is not null)
+            logger?.LogInformation("Extractor {ExtractorId} {Operation} starting {Stage}", manifest.Id, operation, stage);
+        HostFailure = null;
+        string result;
+        try
+        {
+            result = await DispatchAsync(method, input, argument);
+        }
+        catch (Exception exception)
+        {
+            HostFailure = exception;
+            if (stage is not null)
+                LogStage(stage, navigationStage, started, token.IsCancellationRequested ? "cancelled" : "failed");
+            if (!token.IsCancellationRequested)
+                logger?.LogWarning("Extractor {ExtractorId} {Operation} host call {Method} ({Stage}) failed after {ElapsedMs} ms: {FailureType}",
+                    manifest.Id, operation, method, stage ?? method, (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                    exception.GetType().Name);
+            throw;
+        }
+        if (stage is not null)
+            LogStage(stage, navigationStage, started, result is "null" or "false" ? "no usable result" : "completed");
         logger?.LogTrace("Extractor {ExtractorId} {Operation} host call {Method} returned {Length} characters",
             manifest.Id, operation, method, result.Length);
         return result;
+    }
+
+    private void LogStage(string stage, bool navigationStage, long started, string result)
+    {
+        var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        if (navigationStage && navigationStatus is { } status)
+            logger?.LogInformation("Extractor {ExtractorId} {Operation} {Stage}: {Result}, HTTP {StatusCode}, {ElapsedMs} ms",
+                manifest.Id, operation, stage, result, status, elapsed);
+        else
+            logger?.LogInformation("Extractor {ExtractorId} {Operation} {Stage}: {Result}, {ElapsedMs} ms",
+                manifest.Id, operation, stage, result, elapsed);
     }
 
     public async Task DrainAsync()
@@ -320,6 +398,20 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
     {
         switch (method)
         {
+            case "report":
+                outcome = input switch
+                {
+                    "page_unavailable" => "Could not open the page",
+                    "no_candidates" => "No edition links found",
+                    "edition_not_verified" when outcome == "No usable cover found" => outcome,
+                    "edition_not_verified" => "Could not confirm the requested ISBN in the available editions",
+                    "metadata_missing" => "Book metadata missing or unreadable",
+                    "title_missing" => "Confirmed edition has no readable title",
+                    "cover_missing" => "No usable cover found",
+                    _ => outcome
+                };
+                return "null";
+
             case "goto":
                 var destination = Resolve(input);
                 if (!AllowsNavigation(destination))
@@ -334,13 +426,45 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
                 await page.Locator(input).FillAsync(argument);
                 return "true";
 
+            case "submit" when Source is not null:
+                var previousUrl = page.Url;
+                var navigation = page.WaitForURLAsync(url => url != previousUrl, new()
+                {
+                    WaitUntil = WaitUntilState.DOMContentLoaded
+                });
+                await Task.WhenAll(navigation, page.Locator(input).PressAsync("Enter"));
+                return navigationStatus is 404 or 410 ? "null" : JsonSerializer.Serialize(Source?.AbsoluteUri);
+
             case "click" when Source is not null:
-                await page.Locator(input).ClickAsync();
-                return "true";
+                try
+                {
+                    await page.Locator(input).ClickAsync(argument == "edition-details" ? new() { Timeout = 10000 } : null);
+                    return "true";
+                }
+                catch (TimeoutException) when (argument == "edition-details" && !token.IsCancellationRequested)
+                {
+                    return "false";
+                }
 
             case "waitForSelector":
-                await page.Locator(input).WaitForAsync();
-                return "true";
+                if (argument.Length == 0)
+                {
+                    await page.Locator(input).WaitForAsync();
+                    return "true";
+                }
+                if (!int.TryParse(argument, out var timeoutMs) || timeoutMs is < 1 or > 10000)
+                    throw new InvalidDataException("Extractor selector timeout must be between 1 and 10000 milliseconds.");
+                try
+                {
+                    await page.Locator(input).First.WaitForAsync(new() { Timeout = timeoutMs });
+                    return "true";
+                }
+                catch (TimeoutException) when (!token.IsCancellationRequested)
+                {
+                    logger?.LogInformation("Extractor {ExtractorId} {Operation} optional selector not visible within {TimeoutMs} ms",
+                        manifest.Id, operation, timeoutMs);
+                    return "false";
+                }
 
             case "text" when Source is not null:
             case "attribute" when Source is not null:
@@ -403,7 +527,8 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
                 requestedNavigation = null;
                 navigation = await page.GotoAsync(canonical.Url.AbsoluteUri, new() { WaitUntil = WaitUntilState.DOMContentLoaded });
             }
-            return navigation?.Status == 404 ? "null" : JsonSerializer.Serialize(Source?.AbsoluteUri);
+            navigationStatus = navigation?.Status;
+            return navigationStatus is 404 or 410 ? "null" : JsonSerializer.Serialize(Source?.AbsoluteUri);
         }
         finally
         {
@@ -556,7 +681,7 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         return new() { Success = bytes.Length <= policy.CoverBytes, Url = actual.AbsoluteUri, MimeType = type, Image = bytes };
     }
 
-    private static bool IsCoverMediaType(string? value) =>
+    internal static bool IsCoverMediaType(string? value) =>
         value is "image/jpeg" or "image/png" or "image/webp" or "image/gif" or "image/avif" or "image/bmp" or "image/tiff";
 
     private Uri Resolve(string input)

@@ -72,6 +72,8 @@ test('settings shows provider readiness in the mobile PWA and handles offline mo
     { id: 'fixture', name: 'Disabled fixture', state: 'disabled', available: false },
   ] }))
   await page.goto('/settings')
+  await page.getByRole('navigation', { name: 'Settings categories' })
+    .getByRole('link', { name: 'Metadata', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Title search providers' })).toBeVisible()
   await expect(page.getByText('Active · Available')).toBeVisible()
   await expect(page.getByText('Needs configuration')).toBeVisible()
@@ -114,6 +116,7 @@ test('the homepage connects personal reading, tasks and the reading year', async
 
 test('rating preview, keyboard selection and Escape respect persisted reading data', async ({ page }) => {
   let rating = 2
+  await page.route('**/api/wishlist', route => route.fulfill({ status: 503, json: {} }))
   await page.route('**/api/books/42', route => route.fulfill({ json: {
     book: { bookId: 42, title: 'Matilda', authors: [] },
     userBook: { rating, readingStatus: 'Read', shelve: { shelveName: 'Favorites' } },
@@ -124,6 +127,7 @@ test('rating preview, keyboard selection and Escape respect persisted reading da
     return route.fulfill({ json: {} })
   })
   await page.goto('/books/42')
+  await expect(page.getByText('Could not load your wishlist.')).toBeVisible()
   const stars = page.getByRole('radiogroup').getByRole('radio')
   await stars.nth(3).hover()
   await expect(page.locator('.star-btn.active')).toHaveCount(4)
@@ -207,7 +211,8 @@ test('registered user statistics fit the mobile settings page', async ({ page })
     }], total: 1, page: 1, pageSize: 20,
   } }))
   await page.goto('/settings')
-  await page.getByRole('tab', { name: 'Users', exact: true }).click()
+  await page.getByRole('navigation', { name: 'Settings categories' })
+    .getByRole('link', { name: 'Users', exact: true }).click()
   const directory = page.getByRole('region', { name: 'Registered users' })
   await expect(directory.getByText('Example Reader')).toBeVisible()
   await expect(directory.getByText('4 books', { exact: true })).toBeVisible()
@@ -294,7 +299,7 @@ test('offline settings survive a reload, stay with their account and sync when b
   await expect(input).toHaveValue('11')
 
   const synced = page.waitForResponse(response =>
-    response.url().endsWith('/api/account/settings') && response.request().method() === 'PUT',
+    response.url().endsWith('/api/account/settings') && response.request().method() === 'PATCH',
   )
   await context.setOffline(false)
   const response = await synced
@@ -403,7 +408,7 @@ test('a live scan queues a batch and reopens its persisted progress on mobile', 
     imports.unshift({
       ...entry, succeeded: failure ? 0 : 1, failed: failure ? 1 : 0,
       status: failure ? 'completedWithErrors' : 'completed',
-      isbnFailures: failure ? [{ isbn: isbns[0], position: 0, reason: 'No metadata was found.' }] : [],
+      isbnFailures: failure ? [{ isbn: isbns[0], position: 0, reason: 'No metadata was found.\ngoodreads: Upstream did not provide a usable page (HTTP 202)' }] : [],
     })
     return route.fulfill({ status: 202, json: entry })
   })
@@ -431,5 +436,103 @@ test('a live scan queues a batch and reopens its persisted progress on mobile', 
   await expect(dialog.getByText('1 of 2 imported, 1 failed, 0 pending')).toBeVisible()
   await dialog.getByText('Failed ISBNs', { exact: true }).click()
   await expect(dialog.getByText('No metadata was found.')).toBeVisible()
+  await expect(dialog.getByRole('list', { name: 'Extractor attempts' })).toContainText('goodreads: Upstream did not provide a usable page (HTTP 202)')
   expect(imports).toHaveLength(2)
+})
+
+test('the mobile wishlist lets a reader choose a shelf and remove the saved edition', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const item = {
+    id: 21, title: 'Wishlist edition', author: 'Fixture author',
+    providerId: 'fixture', externalId: 'edition-2', sourceUrl: 'https://example.invalid/edition-2',
+  }
+  let saved = true
+  await page.route('**/api/wishlist', route => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().headers()['requestverificationtoken']).toBe('fixture-token')
+      expect(route.request().postDataJSON()).toEqual({ providerId: 'fixture', externalId: 'edition-2' })
+      saved = true
+      return route.fulfill({ json: item })
+    }
+    return route.fulfill({ json: saved ? [item] : [] })
+  })
+  await page.route('**/api/wishlist/21', route => {
+    expect(route.request().method()).toBe('DELETE')
+    saved = false
+    return route.fulfill({ status: 204 })
+  })
+  await page.route('**/api/library/shelves', route => route.fulfill({
+    json: { shelves: [{ shelveId: 7, shelve: 'Fiction' }] },
+  }))
+  await page.route('**/api/external-editions/import', route => {
+    expect(route.request().postDataJSON()).toEqual({
+      providerId: 'fixture', externalId: 'edition-2', shelfId: 7,
+    })
+    return route.fulfill({ status: 202, json: {} })
+  })
+
+  await page.goto('/wishlist')
+  await expect(page.getByRole('link', { name: 'Wishlist edition' })).toHaveAttribute('href', item.sourceUrl)
+  await page.getByRole('button', { name: 'Add to collection' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Add to collection' })
+  await expect(dialog).toBeVisible()
+  expect((await dialog.boundingBox()).y).toBeGreaterThan(400)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Add to collection' })).toBeFocused()
+  await page.getByRole('button', { name: 'Add to collection' }).click()
+  await dialog.getByLabel('Destination shelf').selectOption('7')
+  await dialog.getByRole('button', { name: 'Add to collection' }).click()
+  await expect(page.getByText('Queued for import into your collection.')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Wishlist edition' })).toBeVisible()
+  await page.getByRole('button', { name: 'Remove Wishlist edition from wishlist' }).click()
+  await expect(page.getByText(/Your wishlist is empty/)).toBeVisible()
+  const undo = page.getByRole('button', { name: 'Undo' })
+  await expect(undo).toBeFocused()
+  await undo.click()
+  await expect(page.getByRole('link', { name: 'Wishlist edition' })).toBeVisible()
+  await expect(page.getByRole('status')).toContainText('Restored to your wishlist.')
+})
+
+test('wishlist visibility and shared lists work in the mobile PWA', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  let isPublic = false
+  await page.route('**/api/wishlist', route => route.fulfill({ json: [] }))
+  await page.route('**/api/wishlist/visibility', async route => {
+    if (route.request().method() === 'PUT') {
+      isPublic = route.request().postDataJSON().isPublic
+      return route.fulfill({ status: 204 })
+    }
+    return route.fulfill({ json: { isPublic } })
+  })
+  await page.route('**/api/wishlist/shared', route => route.fulfill({ json: [{ id: 7, name: 'Other reader' }] }))
+  await page.route('**/api/wishlist/shared/7', route => route.fulfill({ json: [
+    { id: 1, title: 'The other reader’s book', author: 'An Author' },
+  ] }))
+
+  await page.goto('/wishlist')
+  const visibility = page.getByLabel(/^Wishlist visibility:/)
+  await expect(visibility).toHaveAccessibleName('Wishlist visibility: Private')
+  const publicOption = page.getByRole('button', { name: /^Public/ })
+  await visibility.press('Enter')
+  await expect(publicOption).toBeVisible()
+  await publicOption.press('Escape')
+  await expect(publicOption).toBeHidden()
+  await expect(visibility).toBeFocused()
+  await visibility.click()
+  await publicOption.click()
+  await expect(visibility).toHaveAccessibleName('Wishlist visibility: Public')
+  await page.reload()
+  await expect(visibility).toHaveAccessibleName('Wishlist visibility: Public')
+  await visibility.click()
+  await page.getByRole('button', { name: 'Private', exact: true }).click()
+  await expect(visibility).toHaveAccessibleName('Wishlist visibility: Private')
+
+  await page.getByRole('button', { name: 'Shared wishlists', exact: true }).click()
+  const shared = page.getByRole('dialog', { name: 'Shared wishlists' })
+  await shared.getByRole('button', { name: 'Other reader' }).click()
+  await expect(page.getByText('The other reader’s book', { exact: true })).toBeVisible()
+  await expect(shared.getByRole('button', { name: /remove/i })).toHaveCount(0)
+  await shared.getByRole('button', { name: 'Close shared wishlists' }).click()
+  await expect(shared).toBeHidden()
 })

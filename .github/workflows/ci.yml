@@ -3,7 +3,7 @@ name: CI
 on:
   pull_request:
   push:
-    branches: [master]
+    branches: [master, development]
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -20,7 +20,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.sha }}
+        run: |
+          run=true
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/development ]]; then
+            if promotion_sha=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+                -f state=open -f "head=${GITHUB_REPOSITORY%%/*}:development" -f base=master \
+                --jq '.[0].head.sha // empty') && [[ "$promotion_sha" == "$SOURCE_SHA" ]]; then
+              echo "The promotion PR already validates this commit."
+              run=false
+            fi
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   backend:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -34,6 +59,13 @@ jobs:
         with:
           node-version-file: .node-version
       - run: node --test docker/playwright/egress.test.mjs
+      - name: Check distributed tool compatibility
+        run: |
+          cmp tools/install-extractor/install-extractor.mjs scripts/install-extractor.mjs
+          cmp tools/create-oidc-certificates/create-oidc-certificates.sh create-oidc-certificates.sh
+          node tools/setup/setup.mjs --help
+          node --test tools/setup/releases.test.mjs
+          bash tools/restore-database/restore-database.test.sh
       - name: Restore and audit NuGet dependencies
         run: dotnet restore Bibliotheca.slnx -p:NuGetAudit=true -p:NuGetAuditMode=all -warnaserror:NU1900,NU1903,NU1904
       - run: dotnet build Bibliotheca.slnx --no-restore --configuration Release
@@ -44,31 +76,69 @@ jobs:
         env:
           BIBLIOTHECA_EXTRACTOR_BROWSER_TESTS: "1"
 
+  extractor-manifests:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.source_sha || github.sha }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Validate bundled extractor manifests
+        run: |
+          python -m pip install jsonschema==4.25.1
+          python scripts/validate-extractor-manifests.py
+
   extractor-images:
+    needs: extractor-manifests
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          ref: ${{ inputs.source_sha || github.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.x
-      - uses: actions/setup-python@v6
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the integrated image
+        uses: docker/build-push-action@v6
         with:
-          python-version: "3.13"
-      - uses: actions/setup-node@v6
+          context: .
+          file: docker/app/Dockerfile
+          tags: bibliotheca-app:extractor-smoke
+          load: true
+          cache-from: type=gha,scope=extractor-smoke-app
+          cache-to: type=gha,scope=extractor-smoke-app,mode=max,ignore-error=true
+      - name: Build the split API image
+        uses: docker/build-push-action@v6
         with:
-          node-version-file: .node-version
-      - name: Validate bundled extractor manifests
-        run: |
-          python -m pip install jsonschema==4.25.1
-          python scripts/validate-extractor-manifests.py
+          context: .
+          file: docker/api/Dockerfile
+          tags: ghcr.io/labsilva/bibliotheca/bibliotheca-api:extractor-smoke
+          load: true
+          cache-from: type=gha,scope=extractor-smoke-api
+          cache-to: type=gha,scope=extractor-smoke-api,mode=max,ignore-error=true
+      - name: Build the browser image
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/playwright
+          tags: bibliotheca-playwright:extractor-smoke
+          load: true
+          cache-from: type=gha,scope=extractor-smoke-browser
+          cache-to: type=gha,scope=extractor-smoke-browser,mode=max,ignore-error=true
       - name: Smoke test the combined and split Docker deployments
-        run: bash scripts/smoke-extractor-images.sh
+        run: bash scripts/smoke-extractor-images.sh --use-built-images
 
   frontend:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -86,11 +156,14 @@ jobs:
       - run: npm ci
       - run: npm audit --audit-level=high
       - run: npm run build
+      - run: npm run check:entry-budget
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
 
   semgrep:
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-latest
     container: semgrep/semgrep:1.187.0
     steps:

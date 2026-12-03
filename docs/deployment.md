@@ -10,7 +10,11 @@ desktop environment.
 
 The [quick start](../README.md#quick-start) uses the integrated image to run
 setup against a bind-mounted deployment directory. Use a tag that includes
-setup and keep the image reference the same for generation and runtime.
+setup. With a setup image that supports release selection, the reference that
+starts setup is also the fallback when the release lookup is unavailable.
+The menu selects the runtime image, which can differ from the setup image.
+Pass `--deployment-image IMAGE` after the setup image reference to select it
+explicitly without the release menu.
 The generated Compose file refers to the published image and needs no source
 checkout, host Node.js, or host OpenSSL. The setup process runs with the
 non-root UID and GID supplied by `docker run --user` and records them in
@@ -35,11 +39,34 @@ directories named `.bibliotheca-setup-*` and partial outputs. Move the
 interrupted files to a private location or start again in a new empty
 directory. Preserve any data or credentials from a working installation.
 
-For a SQLite-only restore, stop the API and copy a consistent backup as the
-deployment owner. Ensure the file is writable by the configured API UID and
-GID before starting Compose. See [the SQLite restore recipe](../README.md#restore-a-sqlite-backup).
+## Restore a SQLite backup
+
+For a new deployment with an existing database, run setup in an empty
+directory and install a consistent SQLite snapshot before starting Compose.
+Use SQLite's `.backup` command to create the snapshot from a running database.
+For a filesystem copy, stop the previous API and ensure changes in the WAL
+are checkpointed before copying the database file.
+
+```sh
+install -m 600 /path/to/backup.db data/Bibliotheca.db
+```
+
+Run the copy as the deployment owner and ensure the database is writable by
+the configured API UID and GID. The restored database retains its existing
+accounts and passwords. Remove the generated bootstrap code and configure
+the administrator and catalogue manager IDs from the restored database.
+New OIDC certificates and Data Protection keys require users to sign in again.
+See [account roles](#account-roles).
+
+For an existing integrated deployment, use the
+[host-side restore tool](../tools/restore-database/README.md), available from
+**Settings → Backup & restore → Restore** in versions that include database backups.
 
 ## Account roles
+
+On builds that include the users CLI, you can create the first account or
+reset a password from the deployment terminal. See
+[Manage users](../tools/users/README.md). The web bootstrap remains available.
 
 Read `Authentication.BootstrapCode` as the deployment owner and enter it
 in the first user's registration invite field. Remove it from `appsettings.json`
@@ -161,7 +188,7 @@ after replacing certificates.
 
 ## Build and lifecycle
 
-From a source checkout, run `node setup.mjs` with Node.js and OpenSSL.
+From a source checkout, run `node tools/setup/setup.mjs` with Node.js and OpenSSL.
 It generates `docker-compose.app.local.yml` alongside the versioned
 `docker-compose.app.yml` example. Run
 `docker compose -f docker-compose.app.local.yml build bibliotheca` to build the
@@ -175,7 +202,7 @@ setup does. See `docker/app/env.example` for supported variables and
 `docker/app/appsettings.example.json` for backend settings.
 
 
-`./build.ps1 -Registry your-registry/ -App` builds and pushes a multi-platform
+`./tools/build-images/build.ps1 -Registry your-registry/ -App` builds and pushes a multi-platform
 manifest for linux/amd64 and linux/arm64. Add `-RegistryHttp` only for an
 explicitly HTTP registry. `-Api`, `-Web` and `-Playwright` continue building the
 separate images. Playwright client, server and browser image versions must be
@@ -336,6 +363,11 @@ in `Authentication:KnownProxies`. Use firewall rules when publishing beyond
 loopback. Nginx Proxy Manager may create one Proxy Host for each origin, enable
 Force SSL and Websockets, and forward to the respective host port. Keep its
 administration port private.
+
+Use same-site HTTPS origins for the frontend and API (for example,
+`books.example.org` and `api.example.org`). Manual backups and wishlist additions
+require the API's antiforgery cookie and request token.
+
 
 The combined public nginx rejects health/OpenAPI/Scalar paths and exposes database
 readiness on its private loopback listener only. It sets HSTS, nosniff, no-referrer

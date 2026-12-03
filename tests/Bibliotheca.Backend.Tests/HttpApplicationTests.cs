@@ -544,11 +544,11 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
         await using var services = new ServiceCollection().AddLogging().AddOptions()
             .AddSingleton<IConfiguration>(configuration).AddExtractors(configuration, AppContext.BaseDirectory).BuildServiceProvider();
 
-        Assert.Equal(["amazon", "bertrand", "goodreads", "googlebooks", "hardcover", "isbndb", "openlibrary", "wook"],
+        Assert.Equal(["abebooks", "amazon", "bertrand", "goodreads", "googlebooks", "hardcover", "isbndb", "openlibrary", "wook"],
             services.GetServices<ExtractorDefinition>().Select(item => item.Manifest.Id).Order(StringComparer.Ordinal));
-        Assert.Equal(["bertrand", "goodreads", "wook"],
+        Assert.Equal(["abebooks", "bertrand", "goodreads", "wook"],
             services.GetServices<IBookFetcher>().Cast<JavaScriptExtractorFetcher>().Select(item => item.Id).Order(StringComparer.Ordinal));
-        Assert.Equal(["amazon", "bertrand", "goodreads", "isbndb", "wook"],
+        Assert.Equal(["abebooks", "amazon", "bertrand", "goodreads", "isbndb", "wook"],
             services.GetServices<ICoverFetcher>().Cast<JavaScriptExtractorFetcher>().Select(item => item.Id).Order(StringComparer.Ordinal));
         Assert.Equal(["bertrand", "goodreads", "wook"],
             services.GetServices<IAuthorBiographyLookup>().Select(item => item.Id).Order(StringComparer.Ordinal));
@@ -873,6 +873,30 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal(bobIsbn, bobNotification.GetProperty("isbn").GetString());
             Assert.True(bobNotification.GetProperty("success").GetBoolean());
 
+            var connections = factory.Services.GetRequiredService<Bibliotheca.Backend.Hubs.BookImportConnections>();
+            var notifications = factory.Services.GetRequiredService<NotifyFetchedBookService>();
+            Assert.Equal(2, connections.ForOwner("alice").Length);
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<BibliothecaDbContext>();
+                await db.Database.ExecuteSqlAsync(
+                    $"""UPDATE "OpenIddictAuthorizations" SET "Status" = 'revoked' WHERE "Subject" = {"alice"}""",
+                    hubDeadline.Token);
+            }
+
+            var progress = new BookImportNotification(batchIsbn, true, "Fixture", null, batchStatus);
+            await notifications.SendAsync("alice", progress, hubDeadline.Token);
+            Assert.Empty(connections.ForOwner("alice"));
+
+            await LoginAsync(client, "alice");
+            apiClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+                (await GetTokensAsync(client, apiClient)).GetProperty("access_token").GetString());
+            using var reconnected = await ConnectHubAsync(factory, apiClient, hubDeadline.Token);
+            // The import flow waits for the connection to be registered before delivery.
+            using var next = await apiClient.PostAsync("/api/books/fetch?isbn=" + singleIsbn, null, hubDeadline.Token);
+            Assert.Equal(HttpStatusCode.Accepted, next.StatusCode);
+            Assert.Equal(singleIsbn, (await ReadBookImportedAsync(reconnected, hubDeadline.Token)).GetProperty("isbn").GetString());
+
         }
         finally
         {
@@ -924,7 +948,9 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var summary = Assert.Single(history!, row => row.Id == batchId);
             Assert.Equal((2, 1, 0, 1, 1), (summary.Total, summary.Succeeded, summary.Pending, summary.Failed, summary.IsbnFailureCount));
             var page = await client.GetFromJsonAsync<PaginatedResult<BatchIsbnFailure>>($"/api/imports/{batchId}/failures");
-            Assert.Equal(failure.Id, Assert.Single(page!.Items).ImportId);
+            var persisted = Assert.Single(page!.Items);
+            Assert.Equal(failure.Id, persisted.ImportId);
+            Assert.Contains("FixtureBookFetcher: No match reported by the extractor", persisted.Reason);
             using var rejectedRetry = await client.PostAsJsonAsync($"/api/imports/{batchId}/retry",
                 new { items = new[] { new { importId = failure.Id, position = 1, isbn = corrected } } });
             Assert.Equal(HttpStatusCode.BadRequest, rejectedRetry.StatusCode);
@@ -1084,8 +1110,13 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
         }
     }
 
-    [Fact]
-    public async Task ImportWorkerResumesAnExternalEditionFromItsSnapshotAfterHostRestart()
+    [Theory]
+    [InlineData(null, null, false)]
+    [InlineData("https://img.wook.pt/selected.jpg", null, true)]
+    [InlineData("https://unapproved.example/selected.jpg", "9780140328721", true)]
+    [InlineData("https://img.wook.pt/redirect.jpg", null, false)]
+    public async Task ImportWorkerResumesAnExternalEditionFromItsSnapshotAfterHostRestart(
+        string? coverUrl, string? isbn, bool hasCover)
     {
         var directory = Directory.CreateTempSubdirectory("bibliotheca-external-restart-tests-");
         try
@@ -1093,9 +1124,9 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var interrupted = new BookImport
             {
                 Owner = "alice", Isbns = [], Total = 1, StartedAtUtc = DateTime.UtcNow,
-                EditionProviderId = "unavailable-provider", EditionExternalId = "edition-1",
+                EditionProviderId = "wook", EditionExternalId = "edition-1",
                 SelectedEdition = new ExternalEdition("edition-1", "Selected edition", "Selected author",
-                    Language: "por", Publisher: "Selected publisher", Year: 2020),
+                    Isbn: isbn, Language: "por", Publisher: "Selected publisher", Year: 2020, CoverUrl: coverUrl),
             };
             await using (var original = CreateFactory(directory))
             await using (var stoppedWorker = original.WithWebHostBuilder(builder =>
@@ -1108,7 +1139,10 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
                 await db.SaveChangesAsync();
             }
 
-            await using var restarted = CreateFactory(directory);
+            await using var baseFactory = CreateFactory(directory);
+            await using var restarted = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+                services.AddHttpClient(ExternalEditionCover.ClientName)
+                    .ConfigurePrimaryHttpMessageHandler(() => new SelectedCoverHandler())));
             using var reader = restarted.Services.CreateScope();
             var database = reader.ServiceProvider.GetRequiredService<BibliothecaDbContext>();
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -1124,10 +1158,20 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
                     Assert.Equal(interrupted.EditionProviderId, reference.ProviderId);
                     Assert.Equal(interrupted.EditionExternalId, reference.ExternalId);
                     Assert.Equal(reference.BookId, status.ResultBookId);
-                    Assert.Equal("", reference.Book.Isbn);
+                    Assert.Equal(isbn ?? "", reference.Book.Isbn);
                     Assert.Equal("Selected edition", reference.Book.Title);
+                    Assert.Equal("Selected author", (await database.AuthorRefreshItems.AsNoTracking().SingleAsync(deadline.Token)).AuthorName);
                     Assert.Equal("Selected publisher", reference.Book.Publisher!.Name);
                     Assert.Equal(2020, reference.Book.PublishedOn?.Year);
+                    using var client = CreateClient(restarted);
+                    using var response = await client.GetAsync($"/api/books/{reference.BookId}/cover", deadline.Token);
+                    Assert.Equal(hasCover ? HttpStatusCode.OK : HttpStatusCode.NotFound, response.StatusCode);
+                    if (hasCover)
+                    {
+                        Assert.Equal("image/png", response.Content.Headers.ContentType?.MediaType);
+                        Assert.Equal(isbn is null ? new byte[] { 4, 5, 6 } : new byte[] { 1, 2, 3 },
+                            await response.Content.ReadAsByteArrayAsync(deadline.Token));
+                    }
                     break;
                 }
                 await Task.Delay(100, deadline.Token);
@@ -1139,13 +1183,35 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
         }
     }
 
+    private sealed class SelectedCoverHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(request.RequestUri!.AbsoluteUri switch
+            {
+                "https://img.wook.pt/selected.jpg" => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent([4, 5, 6]) { Headers = { ContentType = new("image/png") } }
+                },
+                "https://img.wook.pt/redirect.jpg" => new HttpResponseMessage(HttpStatusCode.Redirect)
+                {
+                    Headers = { Location = new Uri("https://unapproved.example/selected.jpg") }
+                },
+                _ => throw new InvalidOperationException("Unexpected cover request.")
+            });
+    }
+
     [Fact]
     public async Task OpenApiDescribesTheCatalogueAndBookQueriesRequireAuthentication()
     {
         var directory = Directory.CreateTempSubdirectory("bibliotheca-tests-");
         try
         {
-            await using var factory = CreateFactory(directory);
+            await using var baseFactory = CreateFactory(directory);
+            await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration(
+                (_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Authorization:CatalogueManagerUserIds:0"] = "1",
+                })));
             using var client = CreateClient(factory);
             using (var scope = factory.Services.CreateScope())
             {
@@ -1182,25 +1248,79 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             using var unchanged = await client.SendAsync(conditional);
             Assert.Equal(HttpStatusCode.NotModified, unchanged.StatusCode);
             Assert.Empty(await unchanged.Content.ReadAsByteArrayAsync());
-            using (var scope = factory.Services.CreateScope())
+            const string coverPath = "/api/books/1/cover";
+            var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=");
+            using var upload = CoverForm(png);
+            using var anonymousUpload = await client.PutAsync(coverPath, upload);
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymousUpload.StatusCode);
+            using var invalidUpload = CoverForm([1, 2, 3]);
+            using var invalid = await authenticated.PutAsync(coverPath, invalidUpload);
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+            using var uploaded = await authenticated.PutAsync(coverPath, upload);
+            Assert.Equal(HttpStatusCode.NoContent, uploaded.StatusCode);
+            var details = await authenticated.GetFromJsonAsync<JsonElement>("/api/books/1");
+            Assert.True(details.GetProperty("canManage").GetBoolean());
+
+            static MultipartFormDataContent CoverForm(byte[] bytes)
             {
-                var db = scope.ServiceProvider.GetRequiredService<BibliothecaDbContext>();
-                var changedCover = await db.Set<BookCover>().SingleAsync();
-                changedCover.Cover = [4, 5, 6];
-                await db.SaveChangesAsync();
+                var form = new MultipartFormDataContent();
+                form.Add(new ByteArrayContent(bytes), "image", "cover.png");
+                return form;
             }
+
             using var changedRequest = new HttpRequestMessage(HttpMethod.Get, "/api/books/1/cover");
             changedRequest.Headers.IfNoneMatch.Add(cover.Headers.ETag);
             changedRequest.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
             using var changed = await client.SendAsync(changedRequest);
             Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
             Assert.NotEqual(cover.Headers.ETag, changed.Headers.ETag);
-            Assert.Equal(new byte[] { 4, 5, 6 }, await changed.Content.ReadAsByteArrayAsync());
+            Assert.Equal("image/png", changed.Content.Headers.ContentType?.MediaType);
+            Assert.Equal(png, await changed.Content.ReadAsByteArrayAsync());
             var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
             var paths = document.GetProperty("paths");
             Assert.True(paths.GetProperty("/api/books").TryGetProperty("get", out _));
             Assert.True(paths.GetProperty("/api/books/{id}").TryGetProperty("delete", out _));
             Assert.True(paths.GetProperty("/api/library/shelves").TryGetProperty("get", out _));
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task LibrarySettingsPatchPreservesUnchangedPreferences()
+    {
+        var directory = Directory.CreateTempSubdirectory("bibliotheca-settings-patch-");
+        try
+        {
+            await using var factory = CreateFactory(directory);
+            using var browser = CreateClient(factory);
+            await RegisterAndLoginAsync(browser);
+            using var client = CreateApiClient(factory, browser);
+            var tokens = await GetTokensAsync(browser, client);
+            client.DefaultRequestHeaders.Authorization =
+                new AuthenticationHeaderValue("Bearer", tokens.GetProperty("access_token").GetString());
+
+            const string path = "/api/account/settings";
+            using var original = await client.PutAsJsonAsync(path, new
+            {
+                library = new { showShelves = false, readingBooksCount = 10 },
+                other = new { enabled = true }
+            });
+            original.EnsureSuccessStatusCode();
+            using var patch = await client.PatchAsJsonAsync(path, new { library = new { readingBooksCount = 18 } });
+            patch.EnsureSuccessStatusCode();
+            using var invalid = await client.PatchAsJsonAsync(path, new { library = new { readingBooksCount = 2 } });
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+
+            var settings = await client.GetFromJsonAsync<JsonElement>(path);
+            if (settings.ValueKind == JsonValueKind.String)
+                settings = JsonSerializer.Deserialize<JsonElement>(settings.GetString()!);
+            var library = settings.GetProperty("library");
+            Assert.Equal(18, library.GetProperty("readingBooksCount").GetInt32());
+            Assert.False(library.GetProperty("showShelves").GetBoolean());
+            Assert.True(settings.GetProperty("other").GetProperty("enabled").GetBoolean());
         }
         finally
         {
@@ -1234,6 +1354,10 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal(HttpStatusCode.OK, read.StatusCode);
             var details = await client.GetFromJsonAsync<JsonElement>(path);
             Assert.Equal(chosenDate, details.GetProperty("readingDate").GetString());
+            Assert.Equal(book.BookId, details.GetProperty("book").GetProperty("bookId").GetInt32());
+            Assert.True(details.GetProperty("book").TryGetProperty("modifiedOn", out _));
+            Assert.True(details.TryGetProperty("canManage", out _));
+            Assert.False(details.GetProperty("book").TryGetProperty("bookCover", out _));
             Assert.Equal("Read", details.GetProperty("userBook").GetProperty("readingStatus").GetString());
             var personal = await db.UsersBooks.AsNoTracking().SingleAsync();
             Assert.Equal(new DateTime(2024, 2, 29), personal.ReadingTimestamp);
@@ -1522,6 +1646,15 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             AllowAutoRedirect = false,
             HandleCookies = false,
         });
+
+    private static async Task SetAntiforgeryAsync(HttpClient client)
+    {
+        using var response = await client.GetAsync("/api/account/antiforgery");
+        response.EnsureSuccessStatusCode();
+        var data = await response.Content.ReadFromJsonAsync<JsonElement>();
+        client.DefaultRequestHeaders.Add("Cookie", Assert.Single(response.Headers.GetValues("Set-Cookie")).Split(';')[0]);
+        client.DefaultRequestHeaders.Add("RequestVerificationToken", data.GetProperty("requestToken").GetString());
+    }
 
     private static async Task<JsonElement> GetTokensAsync(HttpClient browser, HttpClient api)
     {

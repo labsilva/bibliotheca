@@ -5,7 +5,7 @@ import { getAccessToken } from '@/auth/oidc'
 
 const { builder, connection } = vi.hoisted(() => ({
   builder: { configureLogging: vi.fn(), withUrl: vi.fn(), withAutomaticReconnect: vi.fn(), build: vi.fn() },
-  connection: { on: vi.fn(), onreconnected: vi.fn(), off: vi.fn(), start: vi.fn(), stop: vi.fn() },
+  connection: { on: vi.fn(), onreconnected: vi.fn(), onreconnecting: vi.fn(), onclose: vi.fn(), off: vi.fn(), start: vi.fn(), stop: vi.fn() },
 }))
 
 vi.mock('@microsoft/signalr', () => ({
@@ -84,7 +84,7 @@ it('recovers from an initial failure and cancels retries on unmount', async () =
   expect(connection.start).toHaveBeenCalledTimes(3)
 })
 
-it('stops retrying without logging sensitive transport errors', async () => {
+it('retries with a capped delay without logging sensitive transport errors', async () => {
   vi.useFakeTimers()
   const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const error = Error('Offline')
@@ -94,5 +94,23 @@ it('stops retrying without logging sensitive transport errors', async () => {
   await vi.advanceTimersByTimeAsync(14000)
 
   expect(connection.start).toHaveBeenCalledTimes(4)
+  await vi.advanceTimersByTimeAsync(30000)
+  expect(connection.start).toHaveBeenCalledTimes(5)
   expect(warn).not.toHaveBeenCalled()
+})
+
+
+it('restarts when the network returns after the hub has closed', async () => {
+  vi.useFakeTimers()
+  const connected = vi.fn()
+  mountHub(vi.fn(), connected)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connected).toHaveBeenCalledTimes(1)
+
+  connection.onreconnecting.mock.lastCall[0]()
+  connection.onclose.mock.lastCall[0]()
+  window.dispatchEvent(new Event('online'))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(connection.start).toHaveBeenCalledTimes(2)
+  expect(connected).toHaveBeenCalledTimes(2)
 })

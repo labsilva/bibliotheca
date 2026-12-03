@@ -95,7 +95,7 @@ jobs:
 
   extractor-images:
     needs: extractor-manifests
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.source_sha
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:

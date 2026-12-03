@@ -46,6 +46,9 @@ jobs:
 
   validate:
     needs: resolve
+    permissions:
+      contents: read
+      pull-requests: read
     uses: ./.github/workflows/ci.yml
     with:
       source_sha: ${{ needs.resolve.outputs.sha }}

@@ -1182,7 +1182,12 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
         var directory = Directory.CreateTempSubdirectory("bibliotheca-tests-");
         try
         {
-            await using var factory = CreateFactory(directory);
+            await using var baseFactory = CreateFactory(directory);
+            await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration(
+                (_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["Authorization:CatalogueManagerUserIds:0"] = "1",
+                })));
             using var client = CreateClient(factory);
             using (var scope = factory.Services.CreateScope())
             {
@@ -1219,20 +1224,34 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             using var unchanged = await client.SendAsync(conditional);
             Assert.Equal(HttpStatusCode.NotModified, unchanged.StatusCode);
             Assert.Empty(await unchanged.Content.ReadAsByteArrayAsync());
-            using (var scope = factory.Services.CreateScope())
+            const string coverPath = "/api/books/1/cover";
+            var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=");
+            using var upload = CoverForm(png);
+            using var anonymousUpload = await client.PutAsync(coverPath, upload);
+            Assert.Equal(HttpStatusCode.Unauthorized, anonymousUpload.StatusCode);
+            using var invalidUpload = CoverForm([1, 2, 3]);
+            using var invalid = await authenticated.PutAsync(coverPath, invalidUpload);
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+            using var uploaded = await authenticated.PutAsync(coverPath, upload);
+            Assert.Equal(HttpStatusCode.NoContent, uploaded.StatusCode);
+            var details = await authenticated.GetFromJsonAsync<JsonElement>("/api/books/1");
+            Assert.True(details.GetProperty("canManage").GetBoolean());
+
+            static MultipartFormDataContent CoverForm(byte[] bytes)
             {
-                var db = scope.ServiceProvider.GetRequiredService<BibliothecaDbContext>();
-                var changedCover = await db.Set<BookCover>().SingleAsync();
-                changedCover.Cover = [4, 5, 6];
-                await db.SaveChangesAsync();
+                var form = new MultipartFormDataContent();
+                form.Add(new ByteArrayContent(bytes), "image", "cover.png");
+                return form;
             }
+
             using var changedRequest = new HttpRequestMessage(HttpMethod.Get, "/api/books/1/cover");
             changedRequest.Headers.IfNoneMatch.Add(cover.Headers.ETag);
             changedRequest.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true };
             using var changed = await client.SendAsync(changedRequest);
             Assert.Equal(HttpStatusCode.OK, changed.StatusCode);
             Assert.NotEqual(cover.Headers.ETag, changed.Headers.ETag);
-            Assert.Equal(new byte[] { 4, 5, 6 }, await changed.Content.ReadAsByteArrayAsync());
+            Assert.Equal("image/png", changed.Content.Headers.ContentType?.MediaType);
+            Assert.Equal(png, await changed.Content.ReadAsByteArrayAsync());
             var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
             var paths = document.GetProperty("paths");
             Assert.True(paths.GetProperty("/api/books").TryGetProperty("get", out _));

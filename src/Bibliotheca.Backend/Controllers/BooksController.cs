@@ -87,7 +87,8 @@ public class BooksController : Controller
     public async Task<IActionResult> DetailsAsync(
         [FromServices] BibliothecaDbContext dbContext,
         int id,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        [FromServices] IAuthorizationService? authorization = null)
     {
         var data = await dbContext
             .Books
@@ -129,6 +130,8 @@ public class BooksController : Controller
                 Book = data,
                 UserBook = userBook,
                 Shelves = shelves,
+                CanManage = authorization is not null &&
+                    (await authorization.AuthorizeAsync(User, null, CataloguePolicies.Manage)).Succeeded,
             });
         }
         else
@@ -142,6 +145,7 @@ public class BooksController : Controller
         public Book Book { get; init; }
         public UserBook? UserBook { get; init; }
         public Shelve[]? Shelves { get; init; }
+        public bool CanManage { get; init; }
 
         /// <summary>The reader's saved calendar date, if available.</summary>
         public DateOnly? ReadingDate => UserBook?.ReadingTimestamp is { } timestamp
@@ -198,6 +202,57 @@ public class BooksController : Controller
         var etag = new Microsoft.Net.Http.Headers.EntityTagHeaderValue(
             '"' + Convert.ToHexString(hash.GetHashAndReset()) + '"');
         return File(cover.Cover, cover.MimeType, lastModified: null, entityTag: etag);
+    }
+
+    private const int MaxCoverBytes = 5 * 1024 * 1024;
+
+    [HttpPut("{id}/cover")]
+    [Authorize(Policy = CataloguePolicies.Manage)]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(MaxCoverBytes + 65536)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxCoverBytes + 65536)]
+    public async Task<IActionResult> UploadCoverAsync(
+        [FromServices] BibliothecaDbContext dbContext,
+        int id,
+        [FromForm] IFormFile image,
+        CancellationToken cancellationToken)
+    {
+        if (image.Length is <= 0 or > MaxCoverBytes)
+            return BadRequest("Choose an image up to 5 MB.");
+
+        var bytes = new byte[(int)image.Length];
+        await using var stream = image.OpenReadStream();
+        await stream.ReadExactlyAsync(bytes, cancellationToken);
+        var mimeType = CoverMimeType(bytes);
+        if (mimeType is null)
+            return BadRequest("Choose a JPEG, PNG or WebP image.");
+
+        var book = await dbContext.Books.AsTracking()
+            .Include(row => row.BookCover)
+            .Include(row => row.ExternalLinks)
+            .FirstOrDefaultAsync(row => row.BookId == id, cancellationToken);
+        if (book is null)
+            return NotFound();
+
+        book.BookCover ??= new BookCover();
+        book.BookCover.Cover = bytes;
+        book.BookCover.MimeType = mimeType;
+        dbContext.RemoveRange(book.ExternalLinks.Where(link => link.Notes == "Book cover"));
+        book.ModifiedOn = DateTime.UtcNow;
+        book.ModifiedBy = User.GetUsername();
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
+
+    private static string? CoverMimeType(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.StartsWith(new byte[] { 0xff, 0xd8, 0xff }))
+            return "image/jpeg";
+        if (bytes.StartsWith(new byte[] { 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a }))
+            return "image/png";
+        if (bytes.Length >= 16 && bytes.StartsWith("RIFF"u8) && bytes[8..].StartsWith("WEBPVP8"u8))
+            return "image/webp";
+        return null;
     }
 
     [HttpPut]

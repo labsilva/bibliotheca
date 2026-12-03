@@ -492,3 +492,35 @@ test('the mobile wishlist lets a reader choose a shelf and remove the saved edit
   await expect(page.getByRole('link', { name: 'Wishlist edition' })).toBeVisible()
   await expect(page.getByRole('status')).toContainText('Restored to your wishlist.')
 })
+
+test('wishlist visibility and shared lists work in the mobile PWA', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  let isPublic = false
+  await page.route('**/api/wishlist', route => route.fulfill({ json: [] }))
+  await page.route('**/api/wishlist/visibility', async route => {
+    if (route.request().method() === 'PUT') {
+      isPublic = route.request().postDataJSON().isPublic
+      return route.fulfill({ status: 204 })
+    }
+    return route.fulfill({ json: { isPublic } })
+  })
+  await page.route('**/api/wishlist/shared', route => route.fulfill({ json: [{ id: 7, name: 'Other reader' }] }))
+  await page.route('**/api/wishlist/shared/7', route => route.fulfill({ json: [
+    { id: 1, title: 'The other reader’s book', author: 'An Author' },
+  ] }))
+
+  await page.goto('/wishlist')
+  const visibility = page.getByLabel('Wishlist visibility')
+  await expect(visibility).toHaveValue('private')
+  await visibility.selectOption('public')
+  await expect(visibility).toHaveValue('public')
+  await page.reload()
+  await expect(visibility).toHaveValue('public')
+  await visibility.selectOption('private')
+  await expect(visibility).toHaveValue('private')
+
+  await page.getByText('Shared wishlists', { exact: true }).click()
+  await page.getByLabel('Choose a shared wishlist').selectOption({ label: 'Other reader' })
+  await expect(page.getByText('The other reader’s book', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /remove.*other reader/i })).toHaveCount(0)
+})

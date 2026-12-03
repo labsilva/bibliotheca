@@ -22,15 +22,58 @@ public sealed class WishlistController(
         if (await OwnerIdAsync(cancellationToken) is not { } owner)
             return Forbid();
 
-        var entries = await database.WishlistEntries.AsNoTracking().Where(entry => entry.UserId == owner)
-            .OrderByDescending(entry => entry.Id)
+        return await ReadEntriesAsync(database.WishlistEntries.Where(entry => entry.UserId == owner), cancellationToken);
+    }
+
+    [HttpGet("visibility")]
+    public async Task<ActionResult<WishlistVisibility>> GetVisibilityAsync(CancellationToken token)
+    {
+        if (await OwnerIdAsync(token) is not { } owner) return Forbid();
+        return new WishlistVisibility(await database.Users.Where(user => user.Id == owner)
+            .Select(user => user.WishlistPublic).SingleAsync(token));
+    }
+
+    [HttpPut("visibility")]
+    public async Task<IActionResult> SetVisibilityAsync(WishlistVisibilityUpdate request, CancellationToken token)
+    {
+        if (await OwnerIdAsync(token) is not { } owner) return Forbid();
+        await database.Users.Where(user => user.Id == owner)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.WishlistPublic, request.IsPublic!.Value), token);
+        return NoContent();
+    }
+
+    [HttpGet("shared")]
+    public async Task<ActionResult<SharedWishlistOwner[]>> SharedOwnersAsync(CancellationToken token)
+    {
+        if (await OwnerIdAsync(token) is not { } owner) return Forbid();
+        return await database.Users.AsNoTracking().Where(user => user.WishlistPublic && user.Id != owner)
+            .OrderBy(user => user.FullName).ThenBy(user => user.Id)
+            .Select(user => new SharedWishlistOwner(user.Id, user.FullName == "" ? user.Name : user.FullName))
+            .ToArrayAsync(token);
+    }
+
+    [HttpGet("shared/{id:int}")]
+    public async Task<ActionResult<WishlistItem[]>> SharedListAsync(int id, CancellationToken token)
+    {
+        if (await OwnerIdAsync(token) is null) return Forbid();
+        var visible = database.Users.Where(user => user.Id == id && user.WishlistPublic);
+        if (!await visible.AnyAsync(token)) return NotFound();
+
+        // Apply visibility in the entries query too, in case the owner changes it meanwhile.
+        return await ReadEntriesAsync(database.WishlistEntries.Where(entry =>
+            visible.Any(user => user.Id == entry.UserId)), token);
+    }
+
+    private async Task<WishlistItem[]> ReadEntriesAsync(IQueryable<WishlistEntry> query, CancellationToken token)
+    {
+        var entries = await query.AsNoTracking().OrderByDescending(entry => entry.Id)
             .Select(entry => new
             {
                 Entry = entry,
                 BookId = entry.BookId ?? database.BookEditionReferences
                     .Where(reference => reference.ProviderId == entry.ProviderId && reference.ExternalId == entry.ExternalId)
                     .Select(reference => (int?)reference.BookId).FirstOrDefault()
-            }).ToArrayAsync(cancellationToken);
+            }).ToArrayAsync(token);
         return entries.Select(item => WishlistItem.From(item.Entry, item.BookId)).ToArray();
     }
 
@@ -168,3 +211,7 @@ public sealed record WishlistItem(int Id, int? BookId, string Title, string? Aut
             entry.SourceUrl, entry.ProviderId, entry.ExternalId);
     }
 }
+
+public sealed record WishlistVisibility(bool IsPublic);
+public sealed record WishlistVisibilityUpdate([Required] bool? IsPublic);
+public sealed record SharedWishlistOwner(int Id, string Name);

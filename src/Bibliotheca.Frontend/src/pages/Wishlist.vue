@@ -5,6 +5,7 @@ import { RouterLink } from 'vue-router'
 import api from '@/lib/http.js'
 import { getApiBase } from '@/lib/getApiBase'
 import { useWishlist } from '@/composables/useWishlist.js'
+import WishlistSharing from '@/components/WishlistSharing.vue'
 import { useShelves } from '@/composables/useLibraries.js'
 
 const { items, loading, error, load, add, remove } = useWishlist()
@@ -102,6 +103,7 @@ function addToCollection(item) {
         <p v-if="items.length">{{ items.length }} {{ items.length === 1 ? 'book saved' : 'books saved' }}</p>
       </div>
     </header>
+    <WishlistSharing />
     <p v-if="loading" class="view-state" role="status">Loading your wishlist…</p>
     <div v-else-if="error" class="view-state">
       <p role="alert">{{ error }}</p>

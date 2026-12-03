@@ -11,6 +11,7 @@ public class User
     public string Name { get; set; }
     public string Email { get; set; }
     public string FullName { get; set; }
+    public bool WishlistPublic { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string Password { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]

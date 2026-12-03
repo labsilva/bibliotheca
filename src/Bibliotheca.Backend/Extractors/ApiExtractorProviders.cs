@@ -31,23 +31,27 @@ internal sealed class ApiEditionExtractor(ExtractorDefinition definition, ApiExt
         return (await RunAsync("editionResolve", new(1, ExternalId: externalId), credential, cancellationToken)).SingleOrDefault();
     }
 
-    private async Task<ExternalEdition[]> RunAsync(string operation, EditionExtractorInput input, string? credential,
+    private Task<ExternalEdition[]> RunAsync(string operation, EditionExtractorInput input, string? credential,
         CancellationToken token)
     {
         if (RequiresCredential && (definition.Credential is null || string.IsNullOrWhiteSpace(credential)))
             throw new InvalidOperationException("API extractor requires an approved credential binding and secret.");
-        var json = await runtime.RunAsync(definition, operation, input, credential, token);
-        var entries = JsonSerializer.Deserialize<ExternalEdition[]>(json, AuthorBiographyResult.JsonOptions);
-        if (entries is null || entries.Length > input.Limit ||
-            entries.Any(entry => entry is null || entry.ExternalId is not { Length: > 0 and <= 256 } ||
-                entry.Title is not { Length: > 0 and <= 512 } || string.IsNullOrWhiteSpace(entry.Title) ||
-                input.ExternalId is not null && entry.ExternalId != input.ExternalId ||
-                entry.Isbn is not null && EditionIsbn.Normalize(entry.Isbn) is null))
-            throw new InvalidDataException("API extractor returned an invalid edition.");
-        return entries.Select(entry => entry with
+        return runtime.RunAsync(definition, operation, input, credential, Parse, token);
+
+        ExternalEdition[] Parse(string json)
         {
-            Isbn = EditionIsbn.Normalize(entry.Isbn), SourceUrl = SafeLink(entry.SourceUrl), CoverUrl = SafeLink(entry.CoverUrl)
-        }).ToArray();
+            var entries = JsonSerializer.Deserialize<ExternalEdition[]>(json, AuthorBiographyResult.JsonOptions);
+            if (entries is null || entries.Length > input.Limit ||
+                entries.Any(entry => entry is null || entry.ExternalId is not { Length: > 0 and <= 256 } ||
+                    entry.Title is not { Length: > 0 and <= 512 } || string.IsNullOrWhiteSpace(entry.Title) ||
+                    input.ExternalId is not null && entry.ExternalId != input.ExternalId ||
+                    entry.Isbn is not null && EditionIsbn.Normalize(entry.Isbn) is null))
+                throw new InvalidDataException("API extractor returned an invalid edition.");
+            return entries.Select(entry => entry with
+            {
+                Isbn = EditionIsbn.Normalize(entry.Isbn), SourceUrl = SafeLink(entry.SourceUrl), CoverUrl = SafeLink(entry.CoverUrl)
+            }).ToArray();
+        }
     }
 
     internal static string? SafeLink(string? url) =>
@@ -89,16 +93,21 @@ internal sealed class ApiAuthorProfileExtractor(IEnumerable<ExtractorDefinition>
         {
             var credential = Credential(definition);
             if (!CanRun(definition, credential)) continue;
-            var json = await runtime.RunAsync(definition, "authorProfile",
+            var profiles = await runtime.RunAsync(definition, "authorProfile",
                 new { book.Isbn, book.Title, book.Subtitle, book.Url, authors, includeBiography },
-                credential, token);
-            var profiles = JsonSerializer.Deserialize<ProfileResult[]>(json, AuthorBiographyResult.JsonOptions);
-            if (profiles is null || profiles.Length > authors.Count ||
-                profiles.Any(item => item is null || item.Profile is null || !authors.Contains(item.Name, StringComparer.Ordinal)) ||
-                profiles.Select(item => item.Name).Distinct(StringComparer.Ordinal).Count() != profiles.Length)
-                throw new InvalidDataException("API extractor returned invalid author profiles.");
-            foreach (var item in profiles) results.TryAdd(item.Name, Validate(item.Profile, definition));
+                credential, Parse, token);
+            foreach (var item in profiles) results.TryAdd(item.Name, item.Profile);
             if (results.Count == authors.Count) break;
+
+            ProfileResult[] Parse(string json)
+            {
+                var entries = JsonSerializer.Deserialize<ProfileResult[]>(json, AuthorBiographyResult.JsonOptions);
+                if (entries is null || entries.Length > authors.Count ||
+                    entries.Any(item => item is null || item.Profile is null || !authors.Contains(item.Name, StringComparer.Ordinal)) ||
+                    entries.Select(item => item.Name).Distinct(StringComparer.Ordinal).Count() != entries.Length)
+                    throw new InvalidDataException("API extractor returned invalid author profiles.");
+                return entries.Select(item => item with { Profile = Validate(item.Profile, definition) }).ToArray();
+            }
         }
         return results;
     }
@@ -116,13 +125,17 @@ internal sealed class ApiAuthorProfileExtractor(IEnumerable<ExtractorDefinition>
         var definition = candidates[0];
         var credential = Credential(definition);
         if (!CanRun(definition, credential)) return null;
-        var json = await runtime.RunAsync(definition, "authorProfile", new { sourceAuthorKey, name = authorName },
-            credential, token);
-        var profile = JsonSerializer.Deserialize<AuthorProfile>(json, AuthorBiographyResult.JsonOptions);
-        if (profile is null) return null;
-        if (profile.SourceAuthorKey != sourceAuthorKey)
-            throw new InvalidDataException("API extractor returned a different author key.");
-        return Validate(profile, definition);
+        return await runtime.RunAsync(definition, "authorProfile", new { sourceAuthorKey, name = authorName },
+            credential, Parse, token);
+
+        AuthorProfile? Parse(string json)
+        {
+            var profile = JsonSerializer.Deserialize<AuthorProfile>(json, AuthorBiographyResult.JsonOptions);
+            if (profile is null) return null;
+            if (profile.SourceAuthorKey != sourceAuthorKey)
+                throw new InvalidDataException("API extractor returned a different author key.");
+            return Validate(profile, definition);
+        }
     }
 
     private static bool CanRun(ExtractorDefinition definition, string? credential) =>

@@ -24,7 +24,13 @@ internal sealed class ApiExtractorRuntime(IHttpClientFactory clients, IConfigura
         """;
     private readonly ExtractorExecutionPolicy policy = executionPolicy ?? ExtractorExecutionPolicy.Default;
 
-    internal async Task<string> RunAsync(ExtractorDefinition definition, string operation, object input,
+    internal Task<T> RunAsync<T>(ExtractorDefinition definition, string operation, object input, string? credential,
+        Func<string, T> parse, CancellationToken token) =>
+        ExtractorTelemetry.ObserveAsync(definition.Manifest.Id, operation, "api", logger,
+            async () => parse(await ExecuteAsync(definition, operation, input, credential, token)),
+            result => result is not null && (result is not Array entries || entries.Length > 0), token);
+
+    private async Task<string> ExecuteAsync(ExtractorDefinition definition, string operation, object input,
         string? credential, CancellationToken cancellationToken)
     {
         using var executionDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

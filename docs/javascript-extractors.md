@@ -285,6 +285,19 @@ script, then verify persistence by running the normal application flow.
 
 ## Diagnose an extraction
 
+Browser and API packages emit the same structured completion event in the backend
+logs with the provider, operation, runtime, outcome, duration and a classified
+failure reason when available. The completion event contains no search input,
+credentials or upstream URLs.
+
+The .NET meter `Bibliotheca.Extractors` exposes
+`bibliotheca.extractors.executions` and `bibliotheca.extractors.duration` (ms)
+with the same provider, operation, runtime and outcome dimensions. Attach a
+.NET metrics listener to the backend process to collect these instruments.
+The backend logs retain the completion events according to the existing log
+rotation configuration.
+
+
 In Development, set `Playwright__CaptureScreenshotsOnFailure=true` to save a
 PNG of the current browser viewport when an extraction throws. The default
 directory is `data/playwright-diagnostics` under the backend content root.

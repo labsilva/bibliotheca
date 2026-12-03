@@ -16,11 +16,23 @@ installAuthGuard(router)
 
 /* Font Awesome */
 import { library } from '@fortawesome/fontawesome-svg-core'
-import { fas } from '@fortawesome/free-solid-svg-icons'
-import { far } from '@fortawesome/free-regular-svg-icons'
-import { fab } from '@fortawesome/free-brands-svg-icons'
+import {
+  faArrowLeft, faBarcode, faBars, faBook, faCircleCheck, faCloudArrowUp, faEllipsisVertical,
+  faFeatherPointed, faFolderOpen, faGear, faHeart, faHouse, faIcons, faList,
+  faListOl, faPeopleGroup, faPlus, faRotate, faMagnifyingGlass, faSitemap, faSwatchbook,
+  faTableList, faTag, faTags, faTrash, faTriangleExclamation, faUpload, faUserPlus,
+  faXmark,
+} from '@fortawesome/free-solid-svg-icons'
+import { faIdBadge, faUser } from '@fortawesome/free-regular-svg-icons'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
-library.add(fas, far, fab)
+library.add(
+  faArrowLeft, faBarcode, faBars, faBook, faCircleCheck, faCloudArrowUp, faEllipsisVertical,
+  faFeatherPointed, faFolderOpen, faGear, faHeart, faHouse, faIcons, faList,
+  faListOl, faPeopleGroup, faPlus, faRotate, faMagnifyingGlass, faSitemap, faSwatchbook,
+  faTableList, faTag, faTags, faTrash, faTriangleExclamation, faUpload, faUserPlus,
+  faXmark,
+  faIdBadge, faUser,
+)
 
 const app = createApp(App)
 app.use(createPinia())

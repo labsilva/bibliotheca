@@ -1265,6 +1265,46 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
     }
 
     [Fact]
+    public async Task LibrarySettingsPatchPreservesUnchangedPreferences()
+    {
+        var directory = Directory.CreateTempSubdirectory("bibliotheca-settings-patch-");
+        try
+        {
+            await using var factory = CreateFactory(directory);
+            using var browser = CreateClient(factory);
+            await RegisterAndLoginAsync(browser);
+            using var client = CreateApiClient(factory, browser);
+            var tokens = await GetTokensAsync(browser, client);
+            client.DefaultRequestHeaders.Authorization =
+                new AuthenticationHeaderValue("Bearer", tokens.GetProperty("access_token").GetString());
+
+            const string path = "/api/account/settings";
+            using var original = await client.PutAsJsonAsync(path, new
+            {
+                library = new { showShelves = false, readingBooksCount = 10 },
+                other = new { enabled = true }
+            });
+            original.EnsureSuccessStatusCode();
+            using var patch = await client.PatchAsJsonAsync(path, new { library = new { readingBooksCount = 18 } });
+            patch.EnsureSuccessStatusCode();
+            using var invalid = await client.PatchAsJsonAsync(path, new { library = new { readingBooksCount = 2 } });
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+
+            var settings = await client.GetFromJsonAsync<JsonElement>(path);
+            if (settings.ValueKind == JsonValueKind.String)
+                settings = JsonSerializer.Deserialize<JsonElement>(settings.GetString()!);
+            var library = settings.GetProperty("library");
+            Assert.Equal(18, library.GetProperty("readingBooksCount").GetInt32());
+            Assert.False(library.GetProperty("showShelves").GetBoolean());
+            Assert.True(settings.GetProperty("other").GetProperty("enabled").GetBoolean());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ReadingDateRoundTripsThroughBookDetailsAndSupportsStatusOnlyRequests()
     {
         var directory = Directory.CreateTempSubdirectory("bibliotheca-reading-date-tests-");
@@ -1290,6 +1330,10 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal(HttpStatusCode.OK, read.StatusCode);
             var details = await client.GetFromJsonAsync<JsonElement>(path);
             Assert.Equal(chosenDate, details.GetProperty("readingDate").GetString());
+            Assert.Equal(book.BookId, details.GetProperty("book").GetProperty("bookId").GetInt32());
+            Assert.True(details.GetProperty("book").TryGetProperty("modifiedOn", out _));
+            Assert.True(details.TryGetProperty("canManage", out _));
+            Assert.False(details.GetProperty("book").TryGetProperty("bookCover", out _));
             Assert.Equal("Read", details.GetProperty("userBook").GetProperty("readingStatus").GetString());
             var personal = await db.UsersBooks.AsNoTracking().SingleAsync();
             Assert.Equal(new DateTime(2024, 2, 29), personal.ReadingTimestamp);

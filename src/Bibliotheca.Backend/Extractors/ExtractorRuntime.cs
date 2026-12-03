@@ -36,7 +36,13 @@ internal sealed class ExtractorRuntime(IOptions<PlaywrightOptions> options, IHtt
             (json, session) => JavaScriptEditionProvider.Parse(json, definition.Manifest, input, session.Source),
             cancellationToken);
 
-    private async Task<T?> RunAsync<T>(ExtractorDefinition definition, string operation, string input,
+    private Task<T?> RunAsync<T>(ExtractorDefinition definition, string operation, string input,
+        Func<string, ExtractorSession, T?> parse, CancellationToken cancellationToken) where T : class =>
+        ExtractorTelemetry.ObserveAsync(definition.Manifest.Id, operation, "browser", logger,
+            () => ExecuteAsync(definition, operation, input, parse, cancellationToken),
+            result => result is not null && (result is not Array entries || entries.Length > 0), cancellationToken);
+
+    private async Task<T?> ExecuteAsync<T>(ExtractorDefinition definition, string operation, string input,
         Func<string, ExtractorSession, T?> parse, CancellationToken cancellationToken) where T : class
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);

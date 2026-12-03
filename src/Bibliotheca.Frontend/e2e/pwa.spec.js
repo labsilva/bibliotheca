@@ -299,7 +299,7 @@ test('offline settings survive a reload, stay with their account and sync when b
   await expect(input).toHaveValue('11')
 
   const synced = page.waitForResponse(response =>
-    response.url().endsWith('/api/account/settings') && response.request().method() === 'PUT',
+    response.url().endsWith('/api/account/settings') && response.request().method() === 'PATCH',
   )
   await context.setOffline(false)
   const response = await synced

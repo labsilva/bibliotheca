@@ -16,7 +16,7 @@ vi.mock('@/auth/oidc', () => ({
   },
 }))
 
-vi.mock('@/lib/http.js', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn() } }))
+vi.mock('@/lib/http.js', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn() } }))
 vi.mock('@/lib/getApiBase', () => ({ getApiBase: () => '/backend' }))
 enableAutoUnmount(afterEach)
 
@@ -75,7 +75,7 @@ it('edits library preferences, uploads an ISBN file and generates an invite', as
   })
   api.post.mockResolvedValueOnce({ status: 202, data: { id: 'test-import', status: 'queued' } })
     .mockResolvedValueOnce({ status: 200, data: { inviteCode: 'test-invite' } })
-  api.put.mockResolvedValueOnce({ status: 200 })
+  api.patch.mockResolvedValueOnce({ status: 200 })
   const pinia = createPinia()
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/settings', component: Settings }] })
   await router.push('/settings')
@@ -102,7 +102,7 @@ it('edits library preferences, uploads an ISBN file and generates an invite', as
     readingBooksCount: 11, unreadBooksCount: 9, readBooksCount: 32,
   })
   await vi.advanceTimersByTimeAsync(800)
-  expect(api.put).toHaveBeenCalledWith('/api/account/settings', expect.objectContaining({
+  expect(api.patch).toHaveBeenCalledWith('/api/account/settings', expect.objectContaining({
     library: expect.objectContaining({ readBooksCount: 32, showShelves: false }),
   }), expect.objectContaining({ headers: { Authorization: 'Bearer reader-token' } }))
 

@@ -75,8 +75,8 @@ export const useSettingsStore = defineStore('settings', () => {
       if (!account.serverLoaded) await loadServer(account)
       if (session !== account || !account.token) return
       const sent = { ...account.pending }
-      const payload = { library: { ...library } }
-      const result = await api.put('/api/account/settings', payload, requestOptions(account))
+      const payload = { library: sent }
+      const result = await api.patch('/api/account/settings', payload, requestOptions(account))
       if (session !== account) return
       if (result.status !== 200) throw Error('Settings update was rejected')
       for (const [key, value] of Object.entries(sent)) {

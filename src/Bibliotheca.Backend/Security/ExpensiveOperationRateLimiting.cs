@@ -85,7 +85,8 @@ public static class ExpensiveOperationRateLimiting
             return HttpMethods.IsGet(request.Method);
         if (request.Path.StartsWithSegments("/api/fetch")) return true;
         if (!HttpMethods.IsPost(request.Method)) return false;
-        return path.Equals("/api/external-editions/import", StringComparison.OrdinalIgnoreCase) ||
+        return path.Equals("/api/wishlist", StringComparison.OrdinalIgnoreCase) ||
+            path.Equals("/api/external-editions/import", StringComparison.OrdinalIgnoreCase) ||
             path.Equals("/api/books/fetch", StringComparison.OrdinalIgnoreCase) ||
             path.Equals("/api/catalogue-refresh", StringComparison.OrdinalIgnoreCase) ||
             path.Equals("/api/author-refresh", StringComparison.OrdinalIgnoreCase) ||

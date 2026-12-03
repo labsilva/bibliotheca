@@ -32,11 +32,11 @@ internal sealed class ExternalEditionSearch(
         if (entry?.Provider is not IExternalEditionResolver resolver)
             return null;
 
-        await concurrency.WaitAsync(cancellationToken);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(entry.Policy.TimeoutSeconds));
+        await concurrency.WaitAsync(timeout.Token);
         try
         {
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(TimeSpan.FromSeconds(entry.Policy.TimeoutSeconds));
             var edition = await resolver.GetEditionAsync(externalId, entry.Policy.Credential, timeout.Token);
             timeout.Token.ThrowIfCancellationRequested();
             return edition?.ExternalId == externalId && !string.IsNullOrWhiteSpace(edition.Title) ? edition : null;

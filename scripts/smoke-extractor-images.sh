@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+if (( $# > 1 )) || [[ ${1:-} != "" && ${1:-} != --use-built-images ]]; then
+    echo "Usage: $0 [--use-built-images]" >&2
+    exit 2
+fi
+
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 fixture="$(mktemp -d)"
 combined="$fixture/combined"
@@ -48,9 +53,15 @@ trap cleanup EXIT
 
 cd "$repo"
 dotnet build tests/Bibliotheca.ContainerSmoke/Bibliotheca.ContainerSmoke.csproj -c Release
-docker build -f docker/app/Dockerfile -t "$app_image" .
-docker build -f docker/api/Dockerfile -t ghcr.io/labsilva/bibliotheca/bibliotheca-api:extractor-smoke .
-docker build -t bibliotheca-playwright:extractor-smoke docker/playwright
+if [[ ${1:-} == --use-built-images ]]; then
+    docker image inspect "$app_image" \
+        ghcr.io/labsilva/bibliotheca/bibliotheca-api:extractor-smoke \
+        bibliotheca-playwright:extractor-smoke >/dev/null
+else
+    docker build -f docker/app/Dockerfile -t "$app_image" .
+    docker build -f docker/api/Dockerfile -t ghcr.io/labsilva/bibliotheca/bibliotheca-api:extractor-smoke .
+    docker build -t bibliotheca-playwright:extractor-smoke docker/playwright
+fi
 
 for directory in "$combined" "$split"; do
     mkdir -p "$directory"

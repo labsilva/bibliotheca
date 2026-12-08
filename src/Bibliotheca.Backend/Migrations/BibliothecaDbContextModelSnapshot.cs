@@ -460,6 +460,27 @@ namespace Bibliotheca.Backend.Migrations
                     b.ToTable("Shelves");
                 });
 
+            modelBuilder.Entity("Bibliotheca.Backend.Data.ImportRetryLink", b =>
+                {
+                    b.Property<Guid>("SourceImportId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SourcePosition")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("RetryImportId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RetryPosition")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("SourceImportId", "SourcePosition", "RetryImportId");
+
+                    b.HasIndex("RetryImportId", "RetryPosition");
+
+                    b.ToTable("ImportRetryLinks");
+                });
+
             modelBuilder.Entity("Bibliotheca.Backend.Data.User", b =>
                 {
                     b.Property<int>("Id")

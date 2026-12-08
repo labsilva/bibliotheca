@@ -42,6 +42,75 @@ public sealed class ImportsController : ControllerBase
         }).ToArray();
     }
 
+    [HttpGet("isbn-failures")]
+    public async Task<ActionResult<ImportFailurePage>> ListIsbnFailuresAsync(Guid? batchId, bool resolved, int? page, int? size,
+        [FromServices] BibliothecaDbContext database, CancellationToken cancellationToken)
+    {
+        if (BookPage.From(page, size) is not { } pagination)
+            return BadRequest("Page must be non-negative and size must be between 1 and 100.");
+
+        var owner = User.GetUsername();
+        var rows = await database.Database.SqlQuery<ImportFailureRow>($"""
+            WITH owned AS (
+                SELECT i.*, coalesce(i.BatchId, i.Id) AS GroupId
+                FROM BookImports i WHERE i.Owner = {owner}
+            ), batches AS (
+                SELECT GroupId, max(CreatedAtUtc) AS BatchDate FROM owned GROUP BY GroupId
+            ), retry_outcomes AS (
+                SELECT link.SourceImportId, link.SourcePosition,
+                    max(CASE WHEN link.RetryPosition < retry.Succeeded + retry.Failed AND NOT EXISTS (
+                        SELECT 1 FROM json_each(retry.IsbnFailurePositions) f WHERE f.value = link.RetryPosition
+                    ) THEN 1 ELSE 0 END) AS Resolved,
+                    max(CASE WHEN retry.CompletedAtUtc IS NULL AND link.RetryPosition >= retry.Succeeded + retry.Failed
+                        THEN 1 ELSE 0 END) AS Retrying
+                FROM ImportRetryLinks link JOIN owned retry ON retry.Id = link.RetryImportId
+                GROUP BY link.SourceImportId, link.SourcePosition
+            ), retry_reasons AS (
+                SELECT link.SourceImportId, link.SourcePosition,
+                    json_extract(retry.IsbnFailureReasons, '$[' || f.key || ']') AS Reason,
+                    row_number() OVER (PARTITION BY link.SourceImportId, link.SourcePosition
+                        ORDER BY retry.CreatedAtUtc DESC, retry.Id DESC) AS Attempt
+                FROM ImportRetryLinks link JOIN owned retry ON retry.Id = link.RetryImportId
+                CROSS JOIN json_each(retry.IsbnFailurePositions) f
+                WHERE f.value = link.RetryPosition
+            ), failures AS (
+                SELECT i.Id AS ImportId, i.GroupId AS BatchId, f.value AS Position,
+                    batches.BatchDate AS CreatedAtUtc, shelf.ShelveName AS ShelfName,
+                    coalesce(json_extract(i.Isbns, '$[' || f.value || ']'), '') AS Isbn,
+                    coalesce(lastRetry.Reason, json_extract(i.IsbnFailureReasons, '$[' || f.key || ']'), '') AS Reason,
+                    coalesce(outcome.Resolved, 0) AS Resolved, coalesce(outcome.Retrying, 0) AS Retrying
+                FROM owned i JOIN batches ON i.GroupId = batches.GroupId
+                CROSS JOIN json_each(i.IsbnFailurePositions) f
+                LEFT JOIN Users u ON u.Name = i.Owner
+                LEFT JOIN Shelves shelf ON shelf.UserId = u.Id AND shelf.ShelveId = i.ShelfId
+                LEFT JOIN retry_outcomes outcome ON outcome.SourceImportId = i.Id AND outcome.SourcePosition = f.value
+                LEFT JOIN retry_reasons lastRetry ON lastRetry.SourceImportId = i.Id AND
+                    lastRetry.SourcePosition = f.value AND lastRetry.Attempt = 1
+                WHERE NOT EXISTS (SELECT 1 FROM ImportRetryLinks link WHERE link.RetryImportId = i.Id AND link.RetryPosition = f.value)
+            ), visible AS (
+                SELECT * FROM failures WHERE Resolved = {resolved} AND ({batchId} IS NULL OR BatchId = {batchId})
+            ), numbered AS (
+                SELECT *, count(*) OVER () AS Total, count(*) OVER (PARTITION BY BatchId) AS BatchFailureCount,
+                    (SELECT count(DISTINCT BatchId) FROM visible) AS BatchCount,
+                    (SELECT count(DISTINCT other.BatchId) FROM failures other
+                     WHERE other.Isbn = visible.Isbn AND other.Isbn <> '' AND other.Resolved = visible.Resolved) AS RepeatedInBatches
+                FROM visible
+            )
+            SELECT * FROM numbered
+            ORDER BY CreatedAtUtc DESC, BatchId, ImportId, Position
+            LIMIT {pagination.Size} OFFSET {pagination.Offset}
+            """).ToArrayAsync(cancellationToken);
+        var first = rows.FirstOrDefault();
+        return new ImportFailurePage(pagination.Index, first?.Total ?? 0, first?.BatchCount ?? 0,
+            rows.Select(row => new ImportFailureItem(row.ImportId, row.BatchId, row.Position,
+                DateTime.SpecifyKind(row.CreatedAtUtc, DateTimeKind.Utc), row.ShelfName, row.Isbn, row.Reason,
+                row.Retrying && !row.Resolved, row.RepeatedInBatches, row.BatchFailureCount)).ToArray());
+    }
+
+    private sealed record ImportFailureRow(Guid ImportId, Guid BatchId, int Position, DateTime CreatedAtUtc,
+        string? ShelfName, string Isbn, string Reason, bool Resolved, bool Retrying, int Total, int BatchCount,
+        int RepeatedInBatches, int BatchFailureCount);
+
     [HttpGet("{id:guid}/failures")]
     public async Task<ActionResult<PaginatedResult<BatchIsbnFailure>>> FailuresAsync(Guid id, int? page, int? size,
         [FromServices] BibliothecaDbContext database, CancellationToken cancellationToken)
@@ -111,22 +180,31 @@ public sealed class ImportsController : ControllerBase
         var failures = imports.SelectMany(import => import.IsbnFailurePositions
             .Select(position => KeyValuePair.Create((import.Id, position), import.Isbns[position])))
             .ToDictionary();
-        if (request.Items is { } items)
+        var requested = request.Items ?? failures.Select(failure =>
+            new IsbnCorrection(failure.Key.Id, failure.Key.position, failure.Value)).ToArray();
+        if (requested.DistinctBy(item => (item.ImportId, item.Position)).Count() != requested.Length)
+            return BadRequest("Select each failed item only once.");
+        var corrected = new List<IsbnRetrySource>();
+        var retryIds = imports.Select(import => import.Id).ToArray();
+        var priorLinks = await database.ImportRetryLinks.AsNoTracking()
+            .Where(link => retryIds.Contains(link.RetryImportId))
+            .ToArrayAsync(cancellationToken);
+        foreach (var item in requested)
         {
-            var corrected = new List<string>();
-            foreach (var item in items)
-            {
-                if (!failures.ContainsKey((item.ImportId, item.Position)) ||
-                    EditionIsbn.Normalize(item.Isbn) is not { } isbn)
-                    return Problem(statusCode: StatusCodes.Status400BadRequest,
-                        detail: "Select a failed item and enter a valid ISBN.");
-                corrected.Add(isbn);
-            }
+            if (!failures.ContainsKey((item.ImportId, item.Position)) ||
+                (request.Items is not null && EditionIsbn.Normalize(item.Isbn) is null))
+                return Problem(statusCode: StatusCodes.Status400BadRequest,
+                    detail: "Select a failed item and enter a valid ISBN.");
 
-            return await queue.SubmitAsync(owner, corrected.Distinct().ToArray(), cancellationToken, batch.ShelfId);
+            var isbn = EditionIsbn.Normalize(item.Isbn) ?? item.Isbn;
+            var origins = priorLinks.Where(link => link.RetryImportId == item.ImportId && link.RetryPosition == item.Position)
+                .Select(link => new IsbnRetrySource(link.SourceImportId, link.SourcePosition, isbn)).ToArray();
+            if (origins.Length == 0) corrected.Add(new(item.ImportId, item.Position, isbn));
+            else corrected.AddRange(origins);
         }
 
-        return await queue.SubmitAsync(owner, failures.Values.Distinct().ToArray(), cancellationToken, batch.ShelfId);
+        return await queue.SubmitAsync(owner, corrected.Select(item => item.Isbn).Distinct().ToArray(),
+            cancellationToken, batch.ShelfId, retrySources: corrected.DistinctBy(item => (item.ImportId, item.Position)).ToArray());
     }
 }
 
@@ -140,3 +218,9 @@ public sealed record ImportBatchSummary(Guid Id, DateTime CreatedAtUtc, int? She
     int Pending, int Failed, int IsbnFailureCount, string Status);
 
 public sealed record BatchIsbnFailure(Guid ImportId, int Position, string Isbn, string Reason);
+
+
+public sealed record ImportFailurePage(int Page, int Total, int BatchCount, ImportFailureItem[] Items);
+
+public sealed record ImportFailureItem(Guid ImportId, Guid BatchId, int Position, DateTime CreatedAtUtc,
+    string? ShelfName, string Isbn, string Reason, bool Retrying, int RepeatedInBatches, int BatchFailureCount);

@@ -316,6 +316,58 @@ public class LibrariesController : Controller
         return Ok();
     }
 
+    [HttpPut("shelves/{sourceName}/move-books")]
+    [Authorize]
+    [RequestSizeLimit(256 * 1024)]
+    public async Task<IActionResult> MoveBooksAsync(
+        [FromServices] BibliothecaDbContext context, string sourceName, MoveShelfBooksRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Destination) || request.BookIds is not { Length: > 0 } ||
+            request.BookIds.Any(id => id <= 0))
+            return Problem(statusCode: StatusCodes.Status400BadRequest,
+                detail: "Choose a destination shelf and at least one book.");
+
+        var username = User.GetUsername();
+        await using var transaction = await context.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable, cancellationToken);
+        var shelves = await context.Shelves.AsTracking()
+            .Where(shelf => shelf.User.Name == username &&
+                (shelf.ShelveName == sourceName || shelf.ShelveName == request.Destination))
+            .ToArrayAsync(cancellationToken);
+        var source = shelves.FirstOrDefault(shelf => shelf.ShelveName == sourceName);
+        var destination = shelves.FirstOrDefault(shelf => shelf.ShelveName == request.Destination);
+        if (source is null || destination is null) return NotFound();
+        if (source.ShelveId == destination.ShelveId)
+            return Problem(statusCode: StatusCodes.Status400BadRequest, detail: "Choose another shelf.");
+
+        var ids = request.BookIds.Distinct().ToArray();
+        var books = await context.UsersBooks.AsTracking().Include(book => book.Shelve)
+            .Where(book => book.UserId == source.UserId && book.Shelve.UserId == source.UserId &&
+                ids.Contains(book.BookId))
+            .ToArrayAsync(cancellationToken);
+        // A retry after a lost response must not change data already committed.
+        if (books.Length == ids.Length && books.All(book => book.Shelve.ShelveId == destination.ShelveId))
+            return NoContent();
+        if (books.Length != ids.Length || books.Any(book => book.Shelve.ShelveId != source.ShelveId))
+            return Problem(statusCode: StatusCodes.Status409Conflict,
+                detail: "The selection has changed. Reload the shelf and select the books again.");
+
+        var now = DateTime.Now;
+        foreach (var book in books)
+        {
+            book.ShelveId = destination.ShelveId;
+            book.Shelve = destination;
+            if (destination.IsFavorites && !source.IsFavorites)
+                book.AddedToFavoritesAt = now;
+        }
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return NoContent();
+    }
+
+    public sealed record MoveShelfBooksRequest(string Destination, int[] BookIds);
+
     [HttpDelete]
     [Route("shelves/{name}/books/{bookId}")]
     [Authorize]

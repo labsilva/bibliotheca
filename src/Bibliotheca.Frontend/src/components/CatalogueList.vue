@@ -15,7 +15,7 @@
 
     <div v-if="loading" class="muted">{{ loadingText }}</div>
     <div v-else-if="loadingError" class="error" role="alert">{{ loadingError.message || loadingError }}</div>
-    <slot name="prelist" :isLoading="loading" />
+    <slot name="prelist" :isLoading="loading" :filtered="filtered" />
     <div class="list">
       <article v-for="item in filtered" :key="item.id" class="row" :class="{ 'row--book': searchField === 'title' }">
         <slot name="row" :item="item" />

@@ -119,6 +119,12 @@ export function useShelves() {
     await refetchLibraries() 
   }
 
+  async function moveShelfBooks(source, destination, bookIds, options) {
+    await api.put(`/api/library/shelves/${encodeURIComponent(source)}/move-books`, { destination, bookIds }, options)
+    void fetchShelves()
+    void refetchLibraries()
+  }
+
   async function removeBookFromShelf(shelfName, bookId) {
     await api.delete(`/api/library/shelves/${encodeURIComponent(shelfName)}/books/${bookId}`)
     await fetchShelves()
@@ -133,6 +139,7 @@ export function useShelves() {
     addShelf,
     addBookToShelf,
     removeBookFromShelf,
+    moveShelfBooks,
   }
 }
 

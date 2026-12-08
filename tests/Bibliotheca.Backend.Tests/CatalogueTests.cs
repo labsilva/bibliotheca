@@ -68,6 +68,41 @@ public class CatalogueTests
     }
 
     [Fact]
+    public async Task BulkMoveIsAtomicAndOnlyUpdatesTheCurrentReadersShelves()
+    {
+        await using var db = await CreateDatabaseAsync();
+        var (first, alice, bob) = await SeedBookAsync(db);
+        var second = new Book { Isbn = "9780140328752", Title = "Second", Search = "second", CreatedBy = "test", ModifiedBy = "test" };
+        var source = await db.Shelves.AsTracking().SingleAsync(shelf => shelf.UserId == alice.UserId && shelf.ShelveId == 1);
+        db.UsersBooks.Add(new UserBook { Book = second, UserId = alice.UserId, ShelveId = source.ShelveId,
+            Shelve = source, ReadingStatus = BookReadingStatus.Read, Rating = 4 });
+        db.Shelves.Add(new Shelve { UserId = alice.UserId, ShelveId = 2, ShelveName = "Fiction", ShelveSearch = "fiction" });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var controller = new LibrariesController { ControllerContext = ContextFor("alice") };
+
+        Assert.IsType<NotFoundResult>(await controller.MoveBooksAsync(db, "alice shelf", new("bob shelf", [first.BookId]), default));
+        var conflict = Assert.IsType<ObjectResult>(await controller.MoveBooksAsync(
+            db, "alice shelf", new("Fiction", [first.BookId, second.BookId + 1]), default));
+        Assert.Equal(409, conflict.StatusCode);
+        Assert.All(await db.UsersBooks.AsNoTracking().Include(row => row.Shelve).ToArrayAsync(), row => Assert.Equal(1, row.Shelve.ShelveId));
+
+        int[] ids = [first.BookId, second.BookId];
+        Assert.IsType<NoContentResult>(await controller.MoveBooksAsync(db, "alice shelf", new("Fiction", ids), default));
+        Assert.IsType<NoContentResult>(await controller.MoveBooksAsync(db, "alice shelf", new("Fiction", ids), default));
+        var records = await db.UsersBooks.AsNoTracking().Include(row => row.Shelve).OrderBy(row => row.BookId).ToArrayAsync();
+        var moved = records.Where(row => row.UserId == alice.UserId).ToArray();
+        Assert.All(moved, row => Assert.Equal(2, row.Shelve.ShelveId));
+        Assert.Equal(alice.Comments, moved[0].Comments);
+        Assert.Equal(BookReadingStatus.Read, moved[1].ReadingStatus);
+        Assert.Equal((short)4, moved[1].Rating);
+        Assert.Equal(1, Assert.Single(records, row => row.UserId == bob.UserId).Shelve.ShelveId);
+
+        Assert.IsType<NoContentResult>(await controller.MoveBooksAsync(db, "Fiction", new("alice shelf", ids), default));
+        Assert.All(await db.UsersBooks.AsNoTracking().Include(row => row.Shelve).ToArrayAsync(), row => Assert.Equal(1, row.Shelve.ShelveId));
+    }
+
+    [Fact]
     public async Task MovingAndUnshelvingBookOnlyAffectsCurrentUser()
     {
         await using var db = await CreateDatabaseAsync();

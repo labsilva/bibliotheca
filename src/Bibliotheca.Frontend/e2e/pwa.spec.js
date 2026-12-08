@@ -536,3 +536,45 @@ test('wishlist visibility and shared lists work in the mobile PWA', async ({ pag
   await shared.getByRole('button', { name: 'Close shared wishlists' }).click()
   await expect(shared).toBeHidden()
 })
+
+test('moves a filtered shelf selection in bulk and can undo on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const books = Array.from({ length: 40 }, (_, index) => ({
+    id: index + 1,
+    title: index < 38 ? `River ${index + 1}` : `Mountain ${index + 1}`,
+    author: 'Fixture author',
+    cover: '/logo.png',
+    status: 'Unread',
+  }))
+  const ids = books.slice(0, 38).map(book => book.id)
+  await page.route('**/api/library/shelves', route => route.fulfill({ json: { shelves: [
+    { shelveId: 1, shelve: 'Livros' }, { shelveId: 2, shelve: 'Ficção' },
+  ] } }))
+  await page.route('**/api/library/shelves/Livros/books', route => route.fulfill({ json: books }))
+  await page.route('**/api/library/shelves/Livros/move-books', route => {
+    expect(route.request().method()).toBe('PUT')
+    expect(route.request().postDataJSON()).toEqual({ destination: 'Ficção', bookIds: ids })
+    return route.fulfill({ status: 204 })
+  })
+  await page.route('**/api/library/shelves/*/move-books', route => {
+    if (!decodeURIComponent(route.request().url()).includes('/Ficção/')) return route.fallback()
+    expect(route.request().postDataJSON()).toEqual({ destination: 'Livros', bookIds: ids })
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.goto('/library/shelve/Livros')
+  await page.getByRole('button', { name: 'Select books' }).click()
+  const search = page.getByPlaceholder('Search shelf...')
+  await search.fill('River')
+  await page.getByRole('button', { name: 'Select all 38 results' }).click()
+  await page.getByRole('button', { name: 'Move 38 books' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Move 38 books' })
+  await dialog.getByRole('radio', { name: 'Ficção' }).check()
+  await dialog.getByRole('button', { name: 'Move 38 books' }).click()
+  await expect(page.getByText('38 books moved to Ficção.')).toBeVisible()
+  await expect(search).toHaveValue('River')
+  await expect(page.getByText('No books found.')).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('checkbox', { name: 'Select River 1', exact: true })).toBeVisible()
+  await expect(search).toHaveValue('River')
+})

@@ -127,6 +127,7 @@ test('rating preview, keyboard selection and Escape respect persisted reading da
     return route.fulfill({ json: {} })
   })
   await page.goto('/books/42')
+  await expect(page.getByRole('button', { name: 'Refresh metadata' }).locator('svg')).toBeVisible()
   await expect(page.getByText('Could not load your wishlist.')).toBeVisible()
   const stars = page.getByRole('radiogroup').getByRole('radio')
   await stars.nth(3).hover()

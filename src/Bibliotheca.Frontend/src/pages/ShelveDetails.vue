@@ -1,15 +1,15 @@
 <template>
   <BookItemList
     :class="{ 'bulk-actions-visible': (selecting && selected.size) || lastMove }"
-    :back-to="{ name: 'user-library' }"
-    :header="route.params.name"
+    :back-to="{ name: unshelved ? 'all-books' : 'user-library' }"
+    :header="unshelved ? 'Unshelved books' : route.params.name"
     route-name="book"
     :items="books"
     :loading="loading"
     :loading-error="error"
     loading-text="Loading books..."
     no-data-found-text="No books found."
-    search-placeholder="Search shelf...">
+    :search-placeholder="unshelved ? 'Search unshelved books...' : 'Search shelf...'">
     <template #actions>
       <button v-if="selecting || (books.length && destinations.length)" type="button" class="ghost"
               :disabled="busy" @click="toggleSelection">{{ selecting ? 'Cancel' : 'Select books' }}</button>
@@ -31,7 +31,7 @@
 
   <div v-if="lastMove || (selecting && selected.size)" class="bulk-actions">
     <div v-if="lastMove" class="move-feedback">
-      <span role="status">{{ lastMove.ids.length }} {{ lastMove.ids.length === 1 ? 'book moved' : 'books moved' }} to {{ lastMove.destination }}.</span>
+      <span role="status">{{ lastMove.ids.length }} {{ lastMove.ids.length === 1 ? 'book' : 'books' }} {{ unshelved ? 'assigned' : 'moved' }} to {{ lastMove.destination }}.</span>
       <button type="button" :disabled="busy" @click="undoMove">Undo</button>
     </div>
     <p v-if="actionError" role="alert" class="move-error">{{ actionError }}</p>
@@ -54,7 +54,7 @@
         </label>
       </fieldset>
       <p v-if="actionError" role="alert">{{ actionError }}</p>
-      <button type="submit" class="move-button" :disabled="busy || !destination">{{ busy ? 'Moving…' : moveLabel }}</button>
+      <button type="submit" class="move-button" :disabled="busy || !destination">{{ busy ? (unshelved ? 'Assigning…' : 'Moving…') : moveLabel }}</button>
     </form>
   </dialog>
 </template>
@@ -66,9 +66,10 @@ import BookItemList from '@/components/BookItemList.vue'
 import { fetchShelveById, useShelves } from '@/composables/useLibraries.js'
 import { catalogueAccount } from '@/auth/catalogueAccount.js'
 
+const props = defineProps({ unshelved: Boolean })
 const route = useRoute()
-const { books, loading, error } = fetchShelveById()
-const { shelves, moveShelfBooks } = useShelves()
+const { books, loading, error } = fetchShelveById(() => props.unshelved)
+const { shelves, moveShelfBooks, undoShelfAssignment } = useShelves()
 const selecting = ref(false)
 const selected = ref(new Set())
 const busy = ref(false)
@@ -77,7 +78,7 @@ const actionError = ref('')
 const destination = ref('')
 const destinationDialog = useTemplateRef('destinationDialog')
 const destinations = computed(() => shelves.value.filter(shelf => shelf.shelve !== route.params.name))
-const moveLabel = computed(() => `Move ${selected.value.size} ${selected.value.size === 1 ? 'book' : 'books'}`)
+const moveLabel = computed(() => `${props.unshelved ? 'Assign' : 'Move'} ${selected.value.size} ${selected.value.size === 1 ? 'book' : 'books'}`)
 let request
 
 function reset() {
@@ -91,7 +92,7 @@ function reset() {
   if (destinationDialog.value?.open) destinationDialog.value.close()
 }
 
-watch([() => route.params.name, catalogueAccount], reset, { flush: 'sync' })
+watch([() => route.params.name, () => props.unshelved, catalogueAccount], reset, { flush: 'sync' })
 onScopeDispose(() => request?.abort())
 
 function toggleSelection() {
@@ -129,8 +130,14 @@ async function applyMove(move, undo = false) {
   busy.value = true
   actionError.value = ''
   try {
-    await moveShelfBooks(undo ? move.destination : move.source,
-      undo ? move.source : move.destination, move.ids, { signal: operation.signal })
+    const options = { signal: operation.signal }
+    if (undo && move.source === null) {
+      await undoShelfAssignment(move.destination, move.ids, move.assignedAt, options)
+    } else {
+      const result = await moveShelfBooks(undo ? move.destination : move.source,
+        undo ? move.source : move.destination, move.ids, options)
+      if (move.source === null) move.assignedAt = result.assignedAt
+    }
     return !operation.signal.aborted
   } catch (failure) {
     if (!operation.signal.aborted) {
@@ -149,7 +156,7 @@ async function applyMove(move, undo = false) {
 
 async function moveSelection() {
   if (!destination.value || !selected.value.size) return
-  const move = { source: route.params.name, destination: destination.value, ids: [...selected.value], original: books.value }
+  const move = { source: props.unshelved ? null : route.params.name, destination: destination.value, ids: [...selected.value], original: books.value }
   if (!await applyMove(move)) return
   const moved = new Set(move.ids)
   books.value = books.value.filter(book => !moved.has(book.id))

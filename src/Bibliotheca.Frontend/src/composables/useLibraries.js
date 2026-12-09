@@ -1,5 +1,6 @@
 import { ref, toValue, watch } from 'vue'
 import api from '@/lib/http.js'
+import { useRoute } from 'vue-router'
 import { catalogueAccount } from '@/auth/catalogueAccount.js'
 import { useCatalogueDetail } from './useCatalogueDetail.js'
 import { usePagedBooks } from './usePagedBooks.js'
@@ -120,7 +121,15 @@ export function useShelves() {
   }
 
   async function moveShelfBooks(source, destination, bookIds, options) {
-    await api.put(`/api/library/shelves/${encodeURIComponent(source)}/move-books`, { destination, bookIds }, options)
+    const path = source === null ? '/api/library/unshelved' : `/api/library/shelves/${encodeURIComponent(source)}`
+    const { data } = await api.put(path + '/move-books', { destination, bookIds }, options)
+    void fetchShelves()
+    void refetchLibraries()
+    return data
+  }
+
+  async function undoShelfAssignment(shelf, bookIds, assignedAt, options) {
+    await api.put(`/api/library/shelves/${encodeURIComponent(shelf)}/undo-assignment`, { bookIds, assignedAt }, options)
     void fetchShelves()
     void refetchLibraries()
   }
@@ -140,13 +149,15 @@ export function useShelves() {
     addBookToShelf,
     removeBookFromShelf,
     moveShelfBooks,
+    undoShelfAssignment,
   }
 }
 
-export function fetchShelveById() {
+export function fetchShelveById(isUnshelved = () => false) {
+  const route = useRoute()
   const { detail: shelve, ...state } = useCatalogueDetail(
-    shelfBooksPath,
-    { param: 'name', idField: null },
+    name => name === true ? '/api/library/unshelved/books' : shelfBooksPath(name),
+    { param: () => isUnshelved() || route.params.name, idField: null },
   )
   return { shelve, ...state }
 }

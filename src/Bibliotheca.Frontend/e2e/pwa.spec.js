@@ -622,3 +622,32 @@ test('reviews and retries failed ISBNs across multiple import batches on mobile'
   await expect(page.getByText('2 ISBNs resolved')).toBeVisible()
   await expect(page.getByText('História', { exact: true })).toBeVisible()
 })
+
+test('assigns unshelved books in bulk and undoes the assignment', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const books = [{ id: 21, title: 'First book' }, { id: 22, title: 'Second book' }]
+  await page.route('**/api/library/unshelved/books', route => route.fulfill({ json: books }))
+  await page.route('**/api/library/shelves', route => route.fulfill({ json: { shelves: [{ shelveId: 1, shelve: 'Livros' }] } }))
+  const assignedAt = '2026-12-09T12:00:00Z'
+  await page.route('**/api/library/unshelved/move-books', route => {
+    expect(route.request().postDataJSON()).toEqual({ destination: 'Livros', bookIds: [21, 22] })
+    return route.fulfill({ json: { assignedAt } })
+  })
+  await page.route('**/api/library/shelves/Livros/undo-assignment', route => {
+    expect(route.request().postDataJSON()).toEqual({ bookIds: [21, 22], assignedAt })
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.goto('/books')
+  await page.getByRole('link', { name: 'Organise unshelved books' }).click()
+  await page.getByRole('button', { name: 'Select books' }).click()
+  await page.getByRole('button', { name: 'Select all 2 results' }).click()
+  await page.getByRole('button', { name: 'Assign 2 books' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('radio', { name: 'Livros' }).check()
+  await dialog.getByRole('button', { name: 'Assign 2 books' }).click()
+  await expect(page.getByText('2 books assigned to Livros.')).toBeVisible()
+  await expect(page.getByText('No books found.')).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('checkbox', { name: 'Select First book' })).toBeVisible()
+})

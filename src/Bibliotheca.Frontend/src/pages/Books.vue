@@ -6,6 +6,7 @@
       <span>My reading: {{ totalReading ?? '—' }}</span>
       <span>My read: {{ totalRead ?? '—' }}</span>
     </div>
+    <RouterLink to="/library/unshelved">Organise unshelved books</RouterLink>
     <div class="view-switch" role="group" aria-label="Books view">
       <button type="button" :aria-pressed="store.library.booksView !== 'list'" @click="store.library.booksView = 'carousel'">Carousels</button>
       <button type="button" :aria-pressed="store.library.booksView === 'list'" @click="store.library.booksView = 'list'">List</button>

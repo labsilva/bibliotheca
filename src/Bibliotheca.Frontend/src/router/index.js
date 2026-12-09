@@ -42,6 +42,13 @@ const router = createRouter({
           meta: { title: 'Library' } 
         },
 
+        { path: 'library/unshelved',
+          name: 'unshelved-books',
+          component: () => import('@/pages/ShelveDetails.vue'),
+          props: { unshelved: true },
+          meta: { title: 'Unshelved books' },
+        },
+
         { path: 'library/shelve/:name',
           name: 'user-library-shelve',
           component: () => import('@/pages/ShelveDetails.vue'),

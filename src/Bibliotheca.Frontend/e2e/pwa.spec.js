@@ -96,9 +96,10 @@ test('the homepage connects personal reading, tasks and the reading year', async
     shelves: [{ name: 'Favorites', count: 1 }],
   }
   await page.route('**/api/dashboard', route => route.fulfill({ json: stats }))
+  await page.route('**/api/library/unshelved/books', route => route.fulfill({ json: [] }))
   await page.goto('/dashboard')
   await expect(page.getByRole('link', { name: 'Open book' })).toHaveAttribute('href', '/books/42')
-  await expect(page.getByRole('link', { name: 'Organise' })).toHaveAttribute('href', '/books#unshelved-books')
+  await expect(page.getByRole('link', { name: 'Organise' })).toHaveAttribute('href', '/library/unshelved')
   await expect(page.getByRole('link', { name: 'See my unread books' })).toHaveAttribute('href', '/library#unread-books')
   await expect(page.getByRole('list', { name: 'Books finished by month' }).getByRole('listitem')).toHaveCount(12)
   await expect(page.locator('.timeline time')).toHaveAttribute('datetime', stats.activity[0].date)
@@ -112,6 +113,9 @@ test('the homepage connects personal reading, tasks and the reading year', async
   await expect(page.getByRole('link', { name: 'Open book' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   if (screenshotDir) await page.screenshot({ path: screenshotDir + '/homepage-mobile.png', fullPage: true })
+
+  await page.getByRole('link', { name: 'Organise' }).click()
+  await expect(page.getByRole('heading', { name: 'Unshelved books' })).toBeVisible()
 })
 
 test('rating preview, keyboard selection and Escape respect persisted reading data', async ({ page }) => {

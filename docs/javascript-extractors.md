@@ -128,6 +128,7 @@ when available. It requires no credentials. Cover images may be stock photos.
 If you restrict resource origins, allow `https://d3525k1ryd2155.cloudfront.net`
 in addition to `https://biblio.pt`.
 
+Use an API build that supports the manifest’s `allowInvertedCredit` option.
 For a custom installation, copy the complete `extractors/biblio` package and
 restart the API. To roll back, restore the previous package or set
 `Extractors__Providers__biblio__Enabled=false` and restart the API.

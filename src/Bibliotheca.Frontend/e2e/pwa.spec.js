@@ -401,7 +401,8 @@ test('a live scan queues a batch and reopens its persisted progress on mobile', 
     return route.fulfill({ json: { page: 0, total: items.length, items } })
   })
   await page.route('**/api/fetch/isbn', route => {
-    const { isbns, batchId, shelfId } = route.request().postDataJSON()
+    const { isbns, batchId, shelfId, initialReadingStatus } = route.request().postDataJSON()
+    expect(initialReadingStatus).toBe('Read')
     expect(shelfId).toBe(5)
     expect(isbns).toHaveLength(1)
     expect(batchId).toBe(imports[0]?.batchId ?? batchId)
@@ -424,8 +425,10 @@ test('a live scan queues a batch and reopens its persisted progress on mobile', 
   const dialog = page.getByRole('dialog', { name: 'Add book' })
   await dialog.getByRole('button', { name: 'Scan a batch' }).click()
   await dialog.getByLabel('Destination shelf').selectOption('5')
+  await dialog.getByLabel('Initial reading status').selectOption('Read')
   await dialog.getByRole('button', { name: 'Start camera' }).click()
   await expect(dialog.locator('video')).toBeVisible()
+  await expect(dialog.getByLabel('Initial reading status')).toBeDisabled()
   await page.evaluate(() => window.showTestBarcode('9780140328721'))
   await expect(dialog.getByText('1 queued for import')).toBeVisible()
   await page.evaluate(() => window.showTestBarcode('9780140328752'))
@@ -655,4 +658,23 @@ test('assigns unshelved books in bulk and undoes the assignment', async ({ page 
   await expect(page.getByText('No books found.')).toBeVisible()
   await page.getByRole('button', { name: 'Undo' }).click()
   await expect(page.getByRole('checkbox', { name: 'Select First book' })).toBeVisible()
+})
+
+test('bulk reading updates unshelved books and reports a removed book', async ({ page }) => {
+  await page.route('**/api/library/unshelved/books', route => route.fulfill({
+    json: [{ id: 21, title: 'First book', status: 'Unread' }, { id: 22, title: 'Second book', status: 'Unread' }],
+  }))
+  await page.route('**/api/books/reading-status/read', route => {
+    expect(route.request().postDataJSON()).toEqual({ bookIds: [21, 22] })
+    return route.fulfill({ json: { succeeded: 1, missingBookIds: [22] } })
+  })
+
+  await page.goto('/library/unshelved')
+  await page.getByRole('button', { name: 'Select books' }).click()
+  await page.getByRole('button', { name: 'Select all 2 results' }).click()
+  await page.getByRole('button', { name: 'Mark as read' }).click()
+  await expect(page.getByText('1 marked as read.')).toBeVisible()
+  await expect(page.getByRole('alert')).toHaveText('No longer in the catalogue: 1 book.')
+  await expect(page.getByText('Read', { exact: true })).toBeVisible()
+  await expect(page.getByText('Second book')).toHaveCount(0)
 })

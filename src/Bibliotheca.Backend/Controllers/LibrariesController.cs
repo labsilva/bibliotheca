@@ -321,13 +321,15 @@ public class LibrariesController : Controller
     public Task<BookIndexItem[]> UnshelvedBooksAsync([FromServices] BibliothecaDbContext context, CancellationToken token)
     {
         var username = User.GetUsername();
-        return context.Books.AsNoTracking().Where(book => !book.Users.Any(row => row.User.Name == username))
+        return context.Books.AsNoTracking().Where(book => !book.Users.Any(row => row.User.Name == username && row.Shelve != null))
             .OrderBy(book => book.Title).ThenBy(book => book.BookId)
             .Select(book => new BookIndexItem
             {
                 Id = book.BookId, Title = book.Title, Subtitle = book.Subtitle,
                 Author = string.Join(", ", book.Authors.Select(author => author.AuthorName)),
-                Status = "Unshelved", Cover = $"/api/books/{book.BookId}/cover"
+                Status = book.Users.Where(row => row.User.Name == username)
+                    .Select(row => row.ReadingStatus.ToString()).FirstOrDefault() ?? "Unshelved",
+                Cover = $"/api/books/{book.BookId}/cover"
             }).ToArrayAsync(token);
     }
 
@@ -349,20 +351,29 @@ public class LibrariesController : Controller
 
         var ids = request.BookIds.Distinct().ToArray();
         if (await context.Books.CountAsync(book => ids.Contains(book.BookId) &&
-            !book.Users.Any(row => row.UserId == destination.UserId), token) != ids.Length)
+            !book.Users.Any(row => row.UserId == destination.UserId && row.Shelve != null), token) != ids.Length)
             return SelectionChanged();
 
         var assignedAt = DateTime.UtcNow;
-        context.UsersBooks.AddRange(ids.Select(id => new UserBook
+        var existing = await context.UsersBooks.AsTracking()
+            .Where(row => row.UserId == destination.UserId && ids.Contains(row.BookId))
+            .ToDictionaryAsync(row => row.BookId, token);
+        foreach (var id in ids)
         {
-            UserId = destination.UserId, BookId = id,
-            ShelveId = destination.ShelveId, Shelve = destination,
-            ReadingStatus = BookReadingStatus.Unread, ModifiedOn = assignedAt,
-            AddedToFavoritesAt = destination.IsFavorites ? assignedAt : null
-        }));
+            if (!existing.TryGetValue(id, out var row))
+            {
+                row = new UserBook { UserId = destination.UserId, BookId = id, ReadingStatus = BookReadingStatus.Unread };
+                context.UsersBooks.Add(row);
+            }
+            row.ShelveId = destination.ShelveId;
+            row.Shelve = destination;
+            row.ModifiedOn = assignedAt;
+            if (destination.IsFavorites)
+                row.AddedToFavoritesAt = assignedAt;
+        }
         await context.SaveChangesAsync(token);
         await transaction.CommitAsync(token);
-        return Ok(new { AssignedAt = assignedAt });
+        return Ok(new { AssignedAt = assignedAt, ExistingBookIds = existing.Keys.ToArray() });
     }
 
     [HttpPut("shelves/{sourceName}/undo-assignment")]
@@ -381,14 +392,26 @@ public class LibrariesController : Controller
         var rows = await context.UsersBooks.AsTracking().Where(row => row.User.Name == username && ids.Contains(row.BookId))
             .Include(row => row.Shelve).ThenInclude(shelf => shelf.User).ToArrayAsync(token);
         if (rows.Length == 0) return NoContent();
-        if (rows.Length != ids.Length || rows.Any(row => row.Shelve.User.Name != username ||
+        var existing = (request.ExistingBookIds ?? []).ToHashSet();
+        if (rows.Length != ids.Length || rows.Any(row => row.Shelve is null || row.Shelve.User.Name != username ||
             row.Shelve.ShelveName != sourceName || row.ModifiedOn != request.AssignedAt ||
-            row.ReadingStatus != BookReadingStatus.Unread || row.ReadingTimestamp.HasValue ||
-            row.Rating.HasValue || row.Comments is not null || row.Favorite ||
-            row.AddedToFavoritesAt != (row.Shelve.IsFavorites ? request.AssignedAt : null)))
+            (!existing.Contains(row.BookId) && (row.ReadingStatus != BookReadingStatus.Unread ||
+                row.ReadingTimestamp.HasValue || row.Rating.HasValue || row.Comments is not null || row.Favorite ||
+                row.AddedToFavoritesAt != (row.Shelve.IsFavorites ? request.AssignedAt : null)))))
             return SelectionChanged();
 
-        context.UsersBooks.RemoveRange(rows);
+        foreach (var row in rows)
+        {
+            if (row.AddedToFavoritesAt == request.AssignedAt && row.Shelve?.IsFavorites == true)
+                row.AddedToFavoritesAt = null;
+            if (!existing.Contains(row.BookId))
+                context.UsersBooks.Remove(row);
+            else
+            {
+                row.Shelve = null;
+                row.ShelveId = 0;
+            }
+        }
         await context.SaveChangesAsync(token);
         await transaction.CommitAsync(token);
         return NoContent();
@@ -399,7 +422,7 @@ public class LibrariesController : Controller
     private ObjectResult SelectionChanged() => Problem(statusCode: StatusCodes.Status409Conflict,
         detail: "The selection has changed. Reload the shelf and select the books again.");
 
-    public sealed record UndoShelfAssignmentRequest(int[] BookIds, DateTime AssignedAt);
+    public sealed record UndoShelfAssignmentRequest(int[] BookIds, DateTime AssignedAt, int[]? ExistingBookIds = null);
 
     [HttpPut("shelves/{sourceName}/move-books")]
     [Authorize]
@@ -524,13 +547,15 @@ public class LibrariesController : Controller
         {
             File = model.File,
             Separator = preProcessResult.Separator,
-            Owner = User.GetUsername()
+            Owner = User.GetUsername(),
+            InitialReadingStatus = model.InitialReadingStatus
         }, cancellationToken);
     }
 
     public record LibraryUploadModel
     {
         public int LibraryId { get; set; }
+        public BookReadingStatus? InitialReadingStatus { get; set; }
         public IFormFile File { get; set; }
     }
 }

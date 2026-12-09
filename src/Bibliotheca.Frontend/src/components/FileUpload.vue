@@ -5,7 +5,9 @@
       {{ props.title }}
     </h2>
 
-    <form @submit.prevent="onSubmit" class="upload-form">
+    <form @submit.prevent="onSubmit">
+      <ImportReadingStatus v-if="props.readingStatus" v-model="initialReadingStatus" :disabled="loading" />
+      <div class="upload-form">
       <label class="file-input-label">
         <span class="file-label-text">
           {{ fileName || 'Choose a file…' }}
@@ -30,6 +32,7 @@
         <span v-if="!loading">Upload</span>
         <span v-else>Uploading…</span>
       </button>
+      </div>
     </form>
 
     <p v-if="success" class="status status--success">
@@ -46,6 +49,7 @@
 
 <script setup>
 import { ref } from 'vue'
+import ImportReadingStatus from './ImportReadingStatus.vue'
 import { useFileUpload } from '@/composables/useFileUpload.js'
 import { FontAwesomeIcon } from '@fortawesome/vue-fontawesome'
 
@@ -54,6 +58,7 @@ const props = defineProps({
     type: String,
     required: true,
   },
+  readingStatus: Boolean,
   accept: { type: String, default: "" },
   title: {
     type: String,
@@ -65,6 +70,7 @@ const emit = defineEmits(['queued'])
 const { uploadFile, loading, success, errorMessage } = useFileUpload(props.endpoint)
 
 const file = ref(null)
+const initialReadingStatus = ref(null)
 const fileName = ref('')
 
 function onFileChange(event) {
@@ -78,7 +84,7 @@ function onFileChange(event) {
 async function onSubmit() {
   if (!file.value) return
   try {
-    emit('queued', await uploadFile(file.value))
+    emit('queued', await uploadFile(file.value, initialReadingStatus.value))
   } catch {
     // The upload composable exposes the error for display.
   }

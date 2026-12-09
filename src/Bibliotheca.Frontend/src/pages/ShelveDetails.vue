@@ -1,6 +1,6 @@
 <template>
   <BookItemList
-    :class="{ 'bulk-actions-visible': (selecting && selected.size) || lastMove }"
+    :class="{ 'bulk-actions-visible': (selecting && selected.size) || lastMove || readFeedback }"
     :back-to="{ name: unshelved ? 'all-books' : 'user-library' }"
     :header="unshelved ? 'Unshelved books' : route.params.name"
     route-name="book"
@@ -11,7 +11,7 @@
     no-data-found-text="No books found."
     :search-placeholder="unshelved ? 'Search unshelved books...' : 'Search shelf...'">
     <template #actions>
-      <button v-if="selecting || (books.length && destinations.length)" type="button" class="ghost"
+      <button v-if="selecting || books.length" type="button" class="ghost"
               :disabled="busy" @click="toggleSelection">{{ selecting ? 'Cancel' : 'Select books' }}</button>
     </template>
     <template #prelist="{ filtered }">
@@ -29,13 +29,17 @@
     </template>
   </BookItemList>
 
-  <div v-if="lastMove || (selecting && selected.size)" class="bulk-actions">
+  <div v-if="lastMove || readFeedback || (selecting && selected.size)" class="bulk-actions">
+    <span v-if="readFeedback" role="status">{{ readFeedback }}</span>
     <div v-if="lastMove" class="move-feedback">
       <span role="status">{{ lastMove.ids.length }} {{ lastMove.ids.length === 1 ? 'book' : 'books' }} {{ unshelved ? 'assigned' : 'moved' }} to {{ lastMove.destination }}.</span>
       <button type="button" :disabled="busy" @click="undoMove">Undo</button>
     </div>
     <p v-if="actionError" role="alert" class="move-error">{{ actionError }}</p>
-    <button v-if="selecting && selected.size" type="button" class="move-button" :disabled="busy || !destinations.length"
+    <button v-if="selecting && selected.size" type="button" :disabled="busy" @click="markSelectionRead">
+      Mark as read
+    </button>
+    <button v-if="selecting && selected.size && destinations.length" type="button" class="move-button" :disabled="busy || !destinations.length"
             @click="openDestinations">{{ moveLabel }}</button>
   </div>
 
@@ -63,6 +67,7 @@
 import { computed, onScopeDispose, ref, useTemplateRef, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import BookItemList from '@/components/BookItemList.vue'
+import api from '@/lib/http.js'
 import { fetchShelveById, useShelves } from '@/composables/useLibraries.js'
 import { catalogueAccount } from '@/auth/catalogueAccount.js'
 
@@ -75,6 +80,7 @@ const selected = ref(new Set())
 const busy = ref(false)
 const lastMove = ref(null)
 const actionError = ref('')
+const readFeedback = ref('')
 const destination = ref('')
 const destinationDialog = useTemplateRef('destinationDialog')
 const destinations = computed(() => shelves.value.filter(shelf => shelf.shelve !== route.params.name))
@@ -87,6 +93,7 @@ function reset() {
   selecting.value = false
   selected.value.clear()
   lastMove.value = null
+  readFeedback.value = ''
   actionError.value = ''
   busy.value = false
   if (destinationDialog.value?.open) destinationDialog.value.close()
@@ -117,6 +124,34 @@ function toggleResults(items) {
   }
 }
 
+async function markSelectionRead() {
+  const operation = new AbortController()
+  request = operation
+  busy.value = true
+  actionError.value = ''
+  readFeedback.value = ''
+  try {
+    const { data } = await api.put('/api/books/reading-status/read',
+      { bookIds: [...selected.value] }, { signal: operation.signal })
+    if (operation.signal.aborted) return
+    const missing = new Set(data.missingBookIds)
+    const updateBooks = items => items.filter(book => !missing.has(book.id))
+      .map(book => selected.value.has(book.id) ? { ...book, status: 'Read' } : book)
+    books.value = updateBooks(books.value)
+    if (lastMove.value) lastMove.value.original = updateBooks(lastMove.value.original)
+    selected.value.clear()
+    readFeedback.value = `${data.succeeded} marked as read.`
+    if (missing.size) actionError.value = `No longer in the catalogue: ${missing.size} ${missing.size === 1 ? 'book' : 'books'}.`
+  } catch {
+    if (!operation.signal.aborted) actionError.value = 'Could not mark the books as read. Try again.'
+  } finally {
+    if (request === operation) {
+      request = undefined
+      busy.value = false
+    }
+  }
+}
+
 function openDestinations() {
   actionError.value = ''
   destination.value = ''
@@ -132,11 +167,14 @@ async function applyMove(move, undo = false) {
   try {
     const options = { signal: operation.signal }
     if (undo && move.source === null) {
-      await undoShelfAssignment(move.destination, move.ids, move.assignedAt, options)
+      await undoShelfAssignment(move.destination, move.ids, move.assignedAt, options, move.existingBookIds)
     } else {
       const result = await moveShelfBooks(undo ? move.destination : move.source,
         undo ? move.source : move.destination, move.ids, options)
-      if (move.source === null) move.assignedAt = result.assignedAt
+      if (move.source === null) {
+        move.assignedAt = result.assignedAt
+        move.existingBookIds = result.existingBookIds
+      }
     }
     return !operation.signal.aborted
   } catch (failure) {

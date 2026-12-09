@@ -733,27 +733,34 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal("Favorites", shelves.GetProperty("shelves")[0].GetProperty("shelve").GetString());
 
             const string isbn = "9780140328721";
-            using var upload = new MultipartFormDataContent { { new StringContent(isbn), "file", "isbn.txt" } };
+            using var upload = new MultipartFormDataContent
+            {
+                { new StringContent(isbn), "file", "isbn.txt" },
+                { new StringContent("Read"), "initialReadingStatus" }
+            };
             using var response = await apiClient.PostAsync("/api/library/_upload", upload);
             Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
             var uploadStatus = await WaitForImportAsync(apiClient, response.Headers.Location!);
             Assert.Equal("completed", uploadStatus.Status);
             Assert.Equal(1, uploadStatus.Succeeded);
 
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            while (true)
-            {
-                var list = await apiClient.GetFromJsonAsync<JsonElement>("/api/books?list=unshelved", deadline.Token);
-                var books = list.GetProperty("items");
-                if (books.GetArrayLength() > 0)
-                {
-                    Assert.Equal("Matilda", books[0].GetProperty("title").GetString());
-                    var bookId = books[0].GetProperty("id").GetInt32();
-                    Assert.Equal(new byte[] { 1, 2, 3 }, await apiClient.GetByteArrayAsync($"/api/books/{bookId}/cover", deadline.Token));
-                    break;
-                }
-                await Task.Delay(100, deadline.Token);
-            }
+            var list = await apiClient.GetFromJsonAsync<JsonElement>("/api/books?list=unshelved");
+            var unshelved = Assert.Single(list.GetProperty("items").EnumerateArray());
+            Assert.Equal("Matilda", unshelved.GetProperty("title").GetString());
+            var bookId = unshelved.GetProperty("id").GetInt32();
+            Assert.Equal(new byte[] { 1, 2, 3 }, await apiClient.GetByteArrayAsync($"/api/books/{bookId}/cover"));
+
+            var personal = await apiClient.GetFromJsonAsync<JsonElement>($"/api/books/{bookId}");
+            Assert.Equal("Read", personal.GetProperty("userBook").GetProperty("readingStatus").GetString());
+            var timestamp = personal.GetProperty("userBook").GetProperty("readingTimestamp").GetString();
+            Assert.NotNull(timestamp);
+
+            using var reimport = await apiClient.PostAsync($"/api/books/fetch?isbn={isbn}&initialReadingStatus=Unread", null);
+            Assert.Equal(HttpStatusCode.Accepted, reimport.StatusCode);
+            Assert.Equal(1, (await WaitForImportAsync(apiClient, reimport.Headers.Location!)).Succeeded);
+            personal = await apiClient.GetFromJsonAsync<JsonElement>($"/api/books/{bookId}");
+            Assert.Equal("Read", personal.GetProperty("userBook").GetProperty("readingStatus").GetString());
+            Assert.Equal(timestamp, personal.GetProperty("userBook").GetProperty("readingTimestamp").GetString());
 
             using var logout = await client.GetAsync(QueryHelpers.AddQueryString("/connect/logout",
                 new Dictionary<string, string?>

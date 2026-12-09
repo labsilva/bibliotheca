@@ -48,7 +48,7 @@ public class BooksController : Controller
                 book.Authors.Any(author => author.AuthorName.Contains(term)));
         }
         if (list == "unshelved")
-            query = query.Where(book => !book.Users.Any(row => row.User.Name == username));
+            query = query.Where(book => !book.Users.Any(row => row.User.Name == username && row.Shelve != null));
 
         var readingStatus = list == "read" ? BookReadingStatus.Read : BookReadingStatus.Reading;
         if (personal)
@@ -118,7 +118,7 @@ public class BooksController : Controller
                 .Where(row => row.BookId == id && row.User.Name == username)
                 .Select(row => new ReaderBookDetails(row.BookId, row.ReadingStatus, row.ReadingTimestamp,
                     row.Rating, row.Comments, row.Favorite, row.AddedToFavoritesAt, row.ModifiedOn,
-                    new ShelfDetails(row.ShelveId, row.Shelve.ShelveName)))
+                    row.Shelve == null ? null : new ShelfDetails(row.ShelveId, row.Shelve.ShelveName)))
                 .FirstOrDefaultAsync(cancellationToken);
 
             shelves = await dbContext.Shelves.AsNoTracking()
@@ -151,7 +151,7 @@ public class BooksController : Controller
         BookLinkDetail[] ExternalLinks, PublisherDetail? Publisher, CollectionDetail? Collection, SeriesDetail? Series);
 
     public sealed record ReaderBookDetails(int BookId, BookReadingStatus ReadingStatus, DateTime? ReadingTimestamp,
-        short? Rating, string? Comments, bool Favorite, DateTime? AddedToFavoritesAt, DateTime? ModifiedOn, ShelfDetails Shelve);
+        short? Rating, string? Comments, bool Favorite, DateTime? AddedToFavoritesAt, DateTime? ModifiedOn, ShelfDetails? Shelve);
 
     public sealed record ShelfDetails(int ShelveId, string ShelveName);
     public sealed record BookAuthorDetail(int AuthorId, string AuthorName, string? PhotoUrl);
@@ -336,6 +336,51 @@ public class BooksController : Controller
         return Ok();
     }
 
+    /// <summary>Marks catalogue books as read for the caller and reports missing IDs.</summary>
+    [HttpPut("reading-status/read")]
+    [Authorize]
+    [RequestSizeLimit(256 * 1024)]
+    [ProducesResponseType<BulkReadResult>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> MarkReadAsync(
+        [FromServices] BibliothecaDbContext database, BulkReadRequest request, CancellationToken token)
+    {
+        if (request.BookIds is not { Length: > 0 } || request.BookIds.Any(id => id <= 0))
+            return BadRequest("Select at least one valid book.");
+
+        var owner = User.GetUsername();
+        var ids = request.BookIds.Distinct().ToArray();
+        await using var transaction = await database.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable, token);
+        var userId = await database.Users.Where(user => user.Name == owner)
+            .Select(user => user.Id).SingleAsync(token);
+        var found = await database.Books.Where(book => ids.Contains(book.BookId))
+            .Select(book => book.BookId).ToArrayAsync(token);
+        var personal = await database.UsersBooks.AsTracking()
+            .Where(row => row.UserId == userId && found.Contains(row.BookId))
+            .ToDictionaryAsync(row => row.BookId, token);
+        var now = DateTime.Now;
+        foreach (var id in found)
+        {
+            if (!personal.TryGetValue(id, out var row))
+            {
+                row = new UserBook { UserId = userId, BookId = id, ReadingStatus = BookReadingStatus.Unread };
+                database.UsersBooks.Add(row);
+            }
+            if (row.ReadingStatus == BookReadingStatus.Read)
+                continue;
+
+            row.ReadingStatus = BookReadingStatus.Read;
+            row.ReadingTimestamp = now;
+            row.ModifiedOn = now;
+        }
+        await database.SaveChangesAsync(token);
+        await transaction.CommitAsync(token);
+        return Ok(new BulkReadResult(found.Length, ids.Except(found).ToArray()));
+    }
+
+    public sealed record BulkReadRequest(int[] BookIds);
+    public sealed record BulkReadResult(int Succeeded, int[] MissingBookIds);
+
     /// <summary>A personal reading status and, for a completed book, an optional calendar date.</summary>
     public sealed record UpdateStatusBody
     {
@@ -491,8 +536,10 @@ public class BooksController : Controller
     public Task<IActionResult> FetchAsync(
         [FromServices] BookImportQueue bookImportQueue,
         string isbn,
-        CancellationToken cancellationToken)
-        => bookImportQueue.SubmitAsync(User.GetUsername(), [isbn], cancellationToken);
+        CancellationToken cancellationToken,
+        BookReadingStatus? initialReadingStatus = null)
+        => bookImportQueue.SubmitAsync(User.GetUsername(), [isbn], cancellationToken,
+            initialReadingStatus: initialReadingStatus);
 
     [HttpDelete]
     [Route("{id}")]

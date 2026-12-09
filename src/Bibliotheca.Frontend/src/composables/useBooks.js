@@ -35,7 +35,7 @@ export async function deleteBook(id) {
   await api.delete('/api/books/' + id)
 }
 
-export async function importBook(isbn) {
-  const { data } = await api.post('/api/books/fetch', null, { params: { isbn } })
+export async function importBook(isbn, initialReadingStatus = null) {
+  const { data } = await api.post('/api/books/fetch', null, { params: { isbn, initialReadingStatus } })
   return data
 }

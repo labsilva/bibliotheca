@@ -128,8 +128,8 @@ export function useShelves() {
     return data
   }
 
-  async function undoShelfAssignment(shelf, bookIds, assignedAt, options) {
-    await api.put(`/api/library/shelves/${encodeURIComponent(shelf)}/undo-assignment`, { bookIds, assignedAt }, options)
+  async function undoShelfAssignment(shelf, bookIds, assignedAt, options, existingBookIds) {
+    await api.put(`/api/library/shelves/${encodeURIComponent(shelf)}/undo-assignment`, { bookIds, assignedAt, existingBookIds }, options)
     void fetchShelves()
     void refetchLibraries()
   }

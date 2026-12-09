@@ -82,6 +82,9 @@ public class BibliothecaDbContext : DbContext
         modelBuilder.Entity<UserBook>(build =>
         {
             build.Property(p => p.ReadingStatus).HasConversion<string>();
+            build.HasOne(row => row.Shelve).WithMany(shelf => shelf.Books)
+                .HasForeignKey("ShelveId1", "ShelveUserId")
+                .IsRequired(false).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<BookTag>(build =>

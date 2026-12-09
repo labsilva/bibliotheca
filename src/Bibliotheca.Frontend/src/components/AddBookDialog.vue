@@ -57,6 +57,7 @@
           </button>
         </div>
         <p id="isbn-hint" class="hint">Enter the ISBN or scan the book’s barcode.</p>
+        <ImportReadingStatus v-model="initialReadingStatus" :disabled="submitting" />
         <p v-if="error" id="isbn-error" class="error" role="alert">{{ error }}</p>
       </div>
 
@@ -81,6 +82,7 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import BarcodeBatch from './BarcodeBatch.vue'
+import ImportReadingStatus from './ImportReadingStatus.vue'
 import ImportHistory from './ImportHistory.vue'
 import { recordImport, importEntries } from '@/composables/useImportHistory'
 import BarcodeScanModal from './BarcodeScanModal.vue'
@@ -92,6 +94,7 @@ const dialog = ref(null)
 const input = ref(null)
 const scanButton = ref(null)
 const isbn = ref('')
+const initialReadingStatus = ref(null)
 const mode = ref('isbn')
 const activeBatch = ref(null)
 const titleShelf = ref(null)
@@ -129,6 +132,7 @@ watch(open, async (visible) => {
   } else {
     dialog.value?.close()
     isbn.value = ''
+    initialReadingStatus.value = null
     mode.value = 'isbn'
     error.value = ''
     scanning.value = false
@@ -176,7 +180,7 @@ async function submit() {
   submitting.value = true
   error.value = ''
   try {
-    complete(await importBook(value))
+    complete(await importBook(value, initialReadingStatus.value))
   } catch (exception) {
     if (!disposed) error.value = exception.response?.status === 429
       ? 'The import queue is full. Try again later.'

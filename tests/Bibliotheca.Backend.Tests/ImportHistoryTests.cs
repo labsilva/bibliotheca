@@ -2,6 +2,8 @@ using System.Security.Claims;
 using Bibliotheca.Backend.Controllers;
 using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Models;
+using Bibliotheca.Backend.Jobs;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 
@@ -55,6 +57,27 @@ public class ImportHistoryTests
             var response = await controller.FailuresAsync(batch, index, 19, db, default);
             return Assert.IsType<PaginatedResult<BatchIsbnFailure>>(Assert.IsType<OkObjectResult>(response.Result).Value);
         }
+    }
+
+    [Fact]
+    public async Task RetryKeepsTheOriginalImportsReadingStatus()
+    {
+        await using var db = await TestDatabase.CreateDatabaseAsync();
+        var original = new BookImport
+        {
+            Owner = "alice", Isbns = ["9780140328721"], Total = 1, Failed = 1,
+            IsbnFailurePositions = [0], IsbnFailureReasons = ["Failed"],
+            InitialReadingStatus = BookReadingStatus.Read, CompletedAtUtc = DateTime.UtcNow
+        };
+        db.BookImports.Add(original);
+        await db.SaveChangesAsync();
+        var queue = new BookImportQueue(db, new BookImportSignal());
+
+        Assert.IsType<NotFoundResult>(await For("bob").RetryAsync(original.Id, new(null), db, queue, default));
+        Assert.IsType<AcceptedResult>(await For("alice").RetryAsync(original.Id, new(null), db, queue, default));
+        var retry = await db.BookImports.SingleAsync(row => row.Id != original.Id);
+        Assert.Equal("alice", retry.Owner);
+        Assert.Equal<BookReadingStatus?>(BookReadingStatus.Read, retry.InitialReadingStatus);
     }
 
     private static ImportsController For(string owner) => new()

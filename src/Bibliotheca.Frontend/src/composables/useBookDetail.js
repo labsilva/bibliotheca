@@ -76,6 +76,7 @@ export function useBookDetail(id) {
   function saveShelf(name) {
     return save('shelf', 'Could not update shelf.', async (current, bookId) => {
       if (name === 'Unshelved') {
+        if (!current.userBook?.shelve) return
         await removeBookFromShelf(current.userBook.shelve.shelveName, bookId)
         current.userBook = null
         current.readingDate = null

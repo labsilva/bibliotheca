@@ -74,7 +74,7 @@ public class DashboardController : Controller
             ReadByMonth = months,
             Activity = activity,
             Shelves = shelves,
-            UnshelvedCount = await context.Books.CountAsync(book => !book.Users.Any(row => row.User.Name == username), cancellationToken),
+            UnshelvedCount = await context.Books.CountAsync(book => !book.Users.Any(row => row.User.Name == username && row.Shelve != null), cancellationToken),
             ActiveImports = await imports.CountAsync(import => import.CompletedAtUtc == null, cancellationToken),
             RecentFailedImports = await imports.CountAsync(import =>
                 import.CompletedAtUtc >= cutoff && import.Failed > 0, cancellationToken)
@@ -86,7 +86,7 @@ public class DashboardController : Controller
     private static readonly Expression<Func<UserBook, DashboardBook>> BookProjection = book => new DashboardBook(
         book.BookId, book.Book.Title,
         string.Join(", ", book.Book.Authors!.OrderBy(author => author.AuthorId).Select(author => author.AuthorName)),
-        book.Shelve.ShelveName);
+        book.Shelve == null ? null : book.Shelve.ShelveName);
 
     private static async Task<int> TotalPagesReadAsync(BibliothecaDbContext context, string username, CancellationToken cancellationToken)
     {

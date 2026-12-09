@@ -36,7 +36,7 @@ async function renderDialog({ mobile = false } = {}) {
 }
 
 describe('adding a book by ISBN', () => {
-  it('disables submission for blank input and queues a trimmed ISBN', async () => {
+  it('disables submission for blank input and queues a trimmed ISBN with its reading status', async () => {
     importBook.mockResolvedValueOnce()
     const wrapper = await renderDialog()
     const input = wrapper.get('#add-book-isbn')
@@ -48,11 +48,12 @@ describe('adding a book by ISBN', () => {
     expect(importBook).not.toHaveBeenCalled()
 
     await input.setValue(' 9780140328721 ')
+    await wrapper.get('select').setValue('Read')
     expect(submit.element.disabled).toBe(false)
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    expect(importBook).toHaveBeenCalledExactlyOnceWith('9780140328721')
+    expect(importBook).toHaveBeenCalledExactlyOnceWith('9780140328721', 'Read')
     expect(wrapper.get('dialog').element.open).toBe(false)
     expect(wrapper.get('[role="status"]').text()).toContain('Book queued for import')
   })
@@ -73,7 +74,7 @@ describe('adding a book by ISBN', () => {
     expect(wrapper.get('#add-book-isbn').element.value).toBe('9780140328721')
     await wrapper.get('form').trigger('submit')
     await flushPromises()
-    expect(importBook.mock.calls).toEqual([['9780140328721'], ['9780140328721']])
+    expect(importBook.mock.calls).toEqual([['9780140328721', null], ['9780140328721', null]])
     expect(wrapper.get('dialog').element.open).toBe(false)
   })
 

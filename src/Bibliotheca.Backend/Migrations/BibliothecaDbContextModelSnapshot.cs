@@ -16,11 +16,11 @@ namespace Bibliotheca.Backend.Migrations
         // If you encounter a merge conflict in the line below, it means you need to
         // discard one of the migration branches and recreate its migrations on top of
         // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-        public override string LastMigrationId => "20261130090000_QualifyAuthorProfileIdentity";
+        public override string LastMigrationId => "20261209223852_InitialReadingStatus";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
-#pragma warning disable 612, 618
+    #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "11.0.0");
 
             modelBuilder.Entity("AuthorBook", b =>
@@ -52,15 +52,166 @@ namespace Bibliotheca.Backend.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
-                    b.Property<string>("PhotoUrl").HasColumnType("TEXT");
-                    b.Property<string>("SourceAuthorKey").HasColumnType("TEXT");
-                    b.Property<string>("SourceAuthorProviderId").HasColumnType("TEXT");
-                    b.Property<string>("Biography").HasColumnType("TEXT");
-                    b.Property<string>("BiographySourceUrl").HasColumnType("TEXT");
+                    b.Property<string>("Biography")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BiographySourceUrl")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("PhotoUrl")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceAuthorKey")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("SourceAuthorProviderId")
+                        .HasColumnType("TEXT");
 
                     b.HasKey("AuthorId");
 
                     b.ToTable("Authors");
+                });
+
+            modelBuilder.Entity("Bibliotheca.Backend.Data.AuthorDuplicateScan", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ActiveSlot")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("LastAuthorId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("MaxAuthorId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("NewSuggestions")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Processed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("RequestedBy")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Total")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActiveSlot")
+                        .IsUnique();
+
+                    b.ToTable("AuthorDuplicateScans");
+                });
+
+            modelBuilder.Entity("Bibliotheca.Backend.Data.AuthorDuplicateSuggestion", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("FirstAuthorId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("KeptAuthorId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ReviewedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ReviewedBy")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SecondAuthorId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SecondAuthorId");
+
+                    b.HasIndex("FirstAuthorId", "SecondAuthorId")
+                        .IsUnique();
+
+                    b.HasIndex("Status", "Id");
+
+                    b.ToTable("AuthorDuplicateSuggestions");
+                });
+
+            modelBuilder.Entity("Bibliotheca.Backend.Data.AuthorRefresh", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ActiveSlot")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("LeaseOwner")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("LeaseUntilUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RequestedBy")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActiveSlot")
+                        .IsUnique();
+
+                    b.ToTable("AuthorRefreshes");
+                });
+
+            modelBuilder.Entity("Bibliotheca.Backend.Data.AuthorRefreshItem", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("AuthorId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AuthorName")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("AuthorRefreshId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AuthorRefreshId", "Status", "Id");
+
+                    b.ToTable("AuthorRefreshItems");
                 });
 
             modelBuilder.Entity("Bibliotheca.Backend.Data.Book", b =>
@@ -232,6 +383,9 @@ namespace Bibliotheca.Backend.Migrations
                     b.Property<int>("Failed")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int?>("InitialReadingStatus")
+                        .HasColumnType("INTEGER");
+
                     b.PrimitiveCollection<string>("IsbnFailurePositions")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -322,88 +476,64 @@ namespace Bibliotheca.Backend.Migrations
 
             modelBuilder.Entity("Bibliotheca.Backend.Data.CatalogueRefresh", b =>
                 {
-                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
-                    b.Property<int?>("ActiveSlot").HasColumnType("INTEGER");
-                    b.Property<DateTime?>("CompletedAtUtc").HasColumnType("TEXT");
-                    b.Property<DateTime>("CreatedAtUtc").HasColumnType("TEXT");
-                    b.Property<Guid?>("LeaseOwner").HasColumnType("TEXT");
-                    b.Property<DateTime?>("LeaseUntilUtc").HasColumnType("TEXT");
-                    b.Property<string>("RequestedBy").IsRequired().HasColumnType("TEXT");
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("ActiveSlot")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("CompletedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("LeaseOwner")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("LeaseUntilUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RequestedBy")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
-                    b.HasIndex("ActiveSlot").IsUnique();
+
+                    b.HasIndex("ActiveSlot")
+                        .IsUnique();
+
                     b.ToTable("CatalogueRefreshes");
-                });
-
-            modelBuilder.Entity("Bibliotheca.Backend.Data.AuthorDuplicateScan", b =>
-                {
-                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
-                    b.Property<int?>("ActiveSlot").HasColumnType("INTEGER");
-                    b.Property<DateTime?>("CompletedAtUtc").HasColumnType("TEXT");
-                    b.Property<DateTime>("CreatedAtUtc").HasColumnType("TEXT");
-                    b.Property<int>("LastAuthorId").HasColumnType("INTEGER");
-                    b.Property<int>("MaxAuthorId").HasColumnType("INTEGER");
-                    b.Property<int>("NewSuggestions").HasColumnType("INTEGER");
-                    b.Property<int>("Processed").HasColumnType("INTEGER");
-                    b.Property<string>("RequestedBy").IsRequired().HasColumnType("TEXT");
-                    b.Property<int>("Total").HasColumnType("INTEGER");
-                    b.HasKey("Id");
-                    b.HasIndex("ActiveSlot").IsUnique();
-                    b.ToTable("AuthorDuplicateScans");
-                });
-
-            modelBuilder.Entity("Bibliotheca.Backend.Data.AuthorDuplicateSuggestion", b =>
-                {
-                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("INTEGER");
-                    b.Property<int>("FirstAuthorId").HasColumnType("INTEGER");
-                    b.Property<int?>("KeptAuthorId").HasColumnType("INTEGER");
-                    b.Property<DateTime?>("ReviewedAtUtc").HasColumnType("TEXT");
-                    b.Property<string>("ReviewedBy").HasColumnType("TEXT");
-                    b.Property<int>("SecondAuthorId").HasColumnType("INTEGER");
-                    b.Property<string>("Status").IsRequired().HasColumnType("TEXT");
-                    b.HasKey("Id");
-                    b.HasIndex("SecondAuthorId");
-                    b.HasIndex("FirstAuthorId", "SecondAuthorId").IsUnique();
-                    b.HasIndex("Status", "Id");
-                    b.ToTable("AuthorDuplicateSuggestions");
-                });
-
-            modelBuilder.Entity("Bibliotheca.Backend.Data.AuthorRefresh", b =>
-                {
-                    b.Property<Guid>("Id").ValueGeneratedOnAdd().HasColumnType("TEXT");
-                    b.Property<int?>("ActiveSlot").HasColumnType("INTEGER");
-                    b.Property<DateTime?>("CompletedAtUtc").HasColumnType("TEXT");
-                    b.Property<DateTime>("CreatedAtUtc").HasColumnType("TEXT");
-                    b.Property<Guid?>("LeaseOwner").HasColumnType("TEXT");
-                    b.Property<DateTime?>("LeaseUntilUtc").HasColumnType("TEXT");
-                    b.Property<string>("RequestedBy").IsRequired().HasColumnType("TEXT");
-                    b.HasKey("Id");
-                    b.HasIndex("ActiveSlot").IsUnique();
-                    b.ToTable("AuthorRefreshes");
-                });
-
-            modelBuilder.Entity("Bibliotheca.Backend.Data.AuthorRefreshItem", b =>
-                {
-                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("INTEGER");
-                    b.Property<int>("AuthorId").HasColumnType("INTEGER");
-                    b.Property<Guid>("AuthorRefreshId").HasColumnType("TEXT");
-                    b.Property<string>("AuthorName").IsRequired().HasColumnType("TEXT");
-                    b.Property<string>("Error").HasColumnType("TEXT");
-                    b.Property<string>("Status").IsRequired().HasColumnType("TEXT");
-                    b.HasKey("Id");
-                    b.HasIndex("AuthorRefreshId", "Status", "Id");
-                    b.ToTable("AuthorRefreshItems");
                 });
 
             modelBuilder.Entity("Bibliotheca.Backend.Data.CatalogueRefreshItem", b =>
                 {
-                    b.Property<int>("Id").ValueGeneratedOnAdd().HasColumnType("INTEGER");
-                    b.Property<int>("BookId").HasColumnType("INTEGER");
-                    b.Property<Guid>("CatalogueRefreshId").HasColumnType("TEXT");
-                    b.Property<string>("Error").HasColumnType("TEXT");
-                    b.Property<string>("Status").IsRequired().HasColumnType("TEXT");
-                    b.Property<string>("Title").IsRequired().HasColumnType("TEXT");
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("BookId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("CatalogueRefreshId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Error")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
+
                     b.HasIndex("CatalogueRefreshId", "Status", "Id");
+
                     b.ToTable("CatalogueRefreshItems");
                 });
 
@@ -420,6 +550,27 @@ namespace Bibliotheca.Backend.Migrations
                     b.HasKey("CollectionId");
 
                     b.ToTable("Collections");
+                });
+
+            modelBuilder.Entity("Bibliotheca.Backend.Data.ImportRetryLink", b =>
+                {
+                    b.Property<Guid>("SourceImportId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("SourcePosition")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("RetryImportId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("RetryPosition")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("SourceImportId", "SourcePosition", "RetryImportId");
+
+                    b.HasIndex("RetryImportId", "RetryPosition");
+
+                    b.ToTable("ImportRetryLinks");
                 });
 
             modelBuilder.Entity("Bibliotheca.Backend.Data.Publisher", b =>
@@ -458,27 +609,6 @@ namespace Bibliotheca.Backend.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("Shelves");
-                });
-
-            modelBuilder.Entity("Bibliotheca.Backend.Data.ImportRetryLink", b =>
-                {
-                    b.Property<Guid>("SourceImportId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("SourcePosition")
-                        .HasColumnType("INTEGER");
-
-                    b.Property<Guid>("RetryImportId")
-                        .HasColumnType("TEXT");
-
-                    b.Property<int>("RetryPosition")
-                        .HasColumnType("INTEGER");
-
-                    b.HasKey("SourceImportId", "SourcePosition", "RetryImportId");
-
-                    b.HasIndex("RetryImportId", "RetryPosition");
-
-                    b.ToTable("ImportRetryLinks");
                 });
 
             modelBuilder.Entity("Bibliotheca.Backend.Data.User", b =>
@@ -548,10 +678,10 @@ namespace Bibliotheca.Backend.Migrations
                     b.Property<int>("ShelveId")
                         .HasColumnType("INTEGER");
 
-                    b.Property<int>("ShelveId1")
+                    b.Property<int?>("ShelveId1")
                         .HasColumnType("INTEGER");
 
-                    b.Property<int>("ShelveUserId")
+                    b.Property<int?>("ShelveUserId")
                         .HasColumnType("INTEGER");
 
                     b.HasKey("UserId", "BookId");
@@ -885,6 +1015,17 @@ namespace Bibliotheca.Backend.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Bibliotheca.Backend.Data.AuthorRefreshItem", b =>
+                {
+                    b.HasOne("Bibliotheca.Backend.Data.AuthorRefresh", "AuthorRefresh")
+                        .WithMany("Items")
+                        .HasForeignKey("AuthorRefreshId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("AuthorRefresh");
+                });
+
             modelBuilder.Entity("Bibliotheca.Backend.Data.Book", b =>
                 {
                     b.HasOne("Bibliotheca.Backend.Data.Collection", "Collection")
@@ -935,6 +1076,17 @@ namespace Bibliotheca.Backend.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Bibliotheca.Backend.Data.CatalogueRefreshItem", b =>
+                {
+                    b.HasOne("Bibliotheca.Backend.Data.CatalogueRefresh", "CatalogueRefresh")
+                        .WithMany("Items")
+                        .HasForeignKey("CatalogueRefreshId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CatalogueRefresh");
+                });
+
             modelBuilder.Entity("Bibliotheca.Backend.Data.Shelve", b =>
                 {
                     b.HasOne("Bibliotheca.Backend.Data.User", "User")
@@ -963,8 +1115,7 @@ namespace Bibliotheca.Backend.Migrations
                     b.HasOne("Bibliotheca.Backend.Data.Shelve", "Shelve")
                         .WithMany("Books")
                         .HasForeignKey("ShelveId1", "ShelveUserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.Navigation("Book");
 
@@ -1045,6 +1196,11 @@ namespace Bibliotheca.Backend.Migrations
                     b.Navigation("Authorization");
                 });
 
+            modelBuilder.Entity("Bibliotheca.Backend.Data.AuthorRefresh", b =>
+                {
+                    b.Navigation("Items");
+                });
+
             modelBuilder.Entity("Bibliotheca.Backend.Data.Book", b =>
                 {
                     b.Navigation("BookCover");
@@ -1057,6 +1213,11 @@ namespace Bibliotheca.Backend.Migrations
             modelBuilder.Entity("Bibliotheca.Backend.Data.BookSeries", b =>
                 {
                     b.Navigation("Books");
+                });
+
+            modelBuilder.Entity("Bibliotheca.Backend.Data.CatalogueRefresh", b =>
+                {
+                    b.Navigation("Items");
                 });
 
             modelBuilder.Entity("Bibliotheca.Backend.Data.Collection", b =>
@@ -1087,31 +1248,7 @@ namespace Bibliotheca.Backend.Migrations
                 {
                     b.Navigation("Tokens");
                 });
-            modelBuilder.Entity("Bibliotheca.Backend.Data.CatalogueRefreshItem", b =>
-                {
-                    b.HasOne("Bibliotheca.Backend.Data.CatalogueRefresh", "CatalogueRefresh")
-                        .WithMany("Items").HasForeignKey("CatalogueRefreshId")
-                        .OnDelete(DeleteBehavior.Cascade).IsRequired();
-                    b.Navigation("CatalogueRefresh");
-                });
-
-            modelBuilder.Entity("Bibliotheca.Backend.Data.CatalogueRefresh", b =>
-                {
-                    b.Navigation("Items");
-                });
-            modelBuilder.Entity("Bibliotheca.Backend.Data.AuthorRefreshItem", b =>
-                {
-                    b.HasOne("Bibliotheca.Backend.Data.AuthorRefresh", "AuthorRefresh")
-                        .WithMany("Items").HasForeignKey("AuthorRefreshId")
-                        .OnDelete(DeleteBehavior.Cascade).IsRequired();
-                    b.Navigation("AuthorRefresh");
-                });
-
-            modelBuilder.Entity("Bibliotheca.Backend.Data.AuthorRefresh", b =>
-                {
-                    b.Navigation("Items");
-                });
-#pragma warning restore 612, 618
+    #pragma warning restore 612, 618
         }
     }
 }

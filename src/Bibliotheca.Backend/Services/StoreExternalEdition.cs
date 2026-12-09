@@ -63,7 +63,8 @@ public sealed class StoreExternalEdition(BibliothecaDbContext database, StoreFet
             await AssignShelfAsync(book, shelf, cancellationToken);
     }
 
-    internal async Task AssignShelfAsync(Book book, Shelve shelf, CancellationToken cancellationToken)
+    internal async Task AssignShelfAsync(Book book, Shelve shelf, CancellationToken cancellationToken,
+        BookReadingStatus? initialReadingStatus = null)
     {
         var entry = await database.UsersBooks.AsTracking().SingleOrDefaultAsync(
             entry => entry.UserId == shelf.UserId && entry.BookId == book.BookId, cancellationToken);
@@ -72,7 +73,8 @@ public sealed class StoreExternalEdition(BibliothecaDbContext database, StoreFet
             database.UsersBooks.Add(new UserBook
             {
                 UserId = shelf.UserId, Book = book, ShelveId = shelf.ShelveId, Shelve = shelf,
-                ReadingStatus = BookReadingStatus.Unread
+                ReadingStatus = initialReadingStatus ?? BookReadingStatus.Unread,
+                ReadingTimestamp = initialReadingStatus == BookReadingStatus.Read ? DateTime.Now : null
             });
         }
         else if (entry.ShelveId != shelf.ShelveId)

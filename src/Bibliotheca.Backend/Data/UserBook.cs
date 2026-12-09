@@ -16,6 +16,6 @@ public class UserBook
     public string? Comments { get; set; }
     public bool Favorite { get; set; }
     public DateTime? AddedToFavoritesAt { get; set; }
-    public Shelve Shelve { get; set; }
+    public Shelve? Shelve { get; set; }
     public DateTime? ModifiedOn { get; set; }
 }

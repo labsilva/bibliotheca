@@ -7,13 +7,14 @@ export function useFileUpload (endpoint) {
   const success = ref(false)
   const errorMessage = ref('')
 
-  async function uploadFile (file) {
+  async function uploadFile (file, initialReadingStatus = null) {
     loading.value = true
     success.value = false
     errorMessage.value = ''
 
     const formData = new FormData()
     formData.append('file', file)
+    if (initialReadingStatus) formData.append('initialReadingStatus', initialReadingStatus)
 
     try {
       const res = await api.post(endpoint, formData, {

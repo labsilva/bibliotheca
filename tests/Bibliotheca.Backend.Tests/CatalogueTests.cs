@@ -67,6 +67,43 @@ public class CatalogueTests
         Assert.Equal("Bob's notes", unrelated.Comments);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BulkReadPreservesShelfAndPersonalDataAndReportsMissingBooks(bool shelved)
+    {
+        await using var db = await CreateDatabaseAsync();
+        var (book, alice, bob) = await SeedBookAsync(db);
+        var books = BooksControllerFor("alice");
+        var library = new LibrariesController { ControllerContext = ContextFor("alice") };
+        var originalShelf = alice.ShelveId;
+        if (shelved)
+        {
+            await db.UsersBooks.Where(row => row.UserId == alice.UserId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.Rating, (short?)4));
+        }
+        else
+            await db.UsersBooks.Where(row => row.UserId == alice.UserId).ExecuteDeleteAsync();
+        db.ChangeTracker.Clear();
+
+        var request = new BooksController.BulkReadRequest([book.BookId, book.BookId, book.BookId + 1]);
+        var response = Assert.IsType<OkObjectResult>(await books.MarkReadAsync(db, request, default));
+        var result = Assert.IsType<BooksController.BulkReadResult>(response.Value);
+        Assert.Equal(1, result.Succeeded);
+        Assert.Equal([book.BookId + 1], result.MissingBookIds);
+        var personal = await db.UsersBooks.Include(row => row.Shelve).SingleAsync(row => row.UserId == alice.UserId);
+        Assert.Equal(BookReadingStatus.Read, personal.ReadingStatus);
+        Assert.NotNull(personal.ReadingTimestamp);
+        Assert.Equal(shelved ? originalShelf : 0, personal.ShelveId);
+        Assert.Equal(shelved ? (short?)4 : null, personal.Rating);
+        Assert.Equal(shelved ? alice.Comments : null, personal.Comments);
+        Assert.Equal(shelved ? 0 : 1, (await library.UnshelvedBooksAsync(db, default)).Length);
+
+        Assert.IsType<OkObjectResult>(await books.MarkReadAsync(db, request, default));
+        Assert.Equal(personal.ReadingTimestamp, (await db.UsersBooks.SingleAsync(row => row.UserId == alice.UserId)).ReadingTimestamp);
+        Assert.Equal(BookReadingStatus.Unread, (await db.UsersBooks.SingleAsync(row => row.UserId == bob.UserId)).ReadingStatus);
+    }
+
     [Fact]
     public async Task BulkMoveIsAtomicAndOnlyUpdatesTheCurrentReadersShelves()
     {

@@ -161,7 +161,7 @@ public sealed class ImportsController : ControllerBase
         var owner = User.GetUsername();
         var owned = database.BookImports.Where(import => import.Owner == owner && (import.BatchId ?? import.Id) == id);
         var batch = await owned.OrderBy(import => import.CreatedAtUtc).ThenBy(import => import.Id)
-            .Select(import => new { import.ShelfId }).FirstOrDefaultAsync(cancellationToken);
+            .Select(import => new { import.ShelfId, import.InitialReadingStatus }).FirstOrDefaultAsync(cancellationToken);
         if (batch == null)
             return NotFound();
 
@@ -204,7 +204,8 @@ public sealed class ImportsController : ControllerBase
         }
 
         return await queue.SubmitAsync(owner, corrected.Select(item => item.Isbn).Distinct().ToArray(),
-            cancellationToken, batch.ShelfId, retrySources: corrected.DistinctBy(item => (item.ImportId, item.Position)).ToArray());
+            cancellationToken, batch.ShelfId, retrySources: corrected.DistinctBy(item => (item.ImportId, item.Position)).ToArray(),
+            initialReadingStatus: batch.InitialReadingStatus);
     }
 }
 

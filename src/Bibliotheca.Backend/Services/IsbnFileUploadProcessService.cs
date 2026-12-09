@@ -1,4 +1,5 @@
 using Bibliotheca.Backend.Jobs;
+using Bibliotheca.Backend.Data;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Bibliotheca.Backend.Services;
@@ -18,12 +19,14 @@ public class IsbnFileUploadProcessService(BookImportQueue queue)
             isbns.Add(line.Split(args.Separator)[0]);
         }
 
-        return await queue.SubmitAsync(args.Owner, isbns.ToArray(), cancellationToken);
+        return await queue.SubmitAsync(args.Owner, isbns.ToArray(), cancellationToken,
+            initialReadingStatus: args.InitialReadingStatus);
     }
 }
 
 public record IsbnFileUploadProcessArgs
 {
+    public BookReadingStatus? InitialReadingStatus { get; init; }
     public string? Separator { get; init; }
     public required string Owner { get; init; }
     public required IFormFile File { get; init; }

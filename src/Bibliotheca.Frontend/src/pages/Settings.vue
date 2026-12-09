@@ -90,7 +90,7 @@
               <template #icon>
                 <font-awesome-icon icon="fa-solid fa-upload" />
               </template>
-              <FileUpload endpoint="/api/library/_upload" accept=".txt, .csv, .tsv" @queued="recordImport" />
+              <FileUpload endpoint="/api/library/_upload" reading-status accept=".txt, .csv, .tsv" @queued="recordImport" />
             </SettingsSection>
             <SettingsSection id="isbn-imports" title="Import status" subtitle="Track your book imports and retry failures.">
               <ImportHistory consolidated />

@@ -93,7 +93,7 @@
               <FileUpload endpoint="/api/library/_upload" accept=".txt, .csv, .tsv" @queued="recordImport" />
             </SettingsSection>
             <SettingsSection id="isbn-imports" title="Import status" subtitle="Track your book imports and retry failures.">
-              <ImportHistory />
+              <ImportHistory consolidated />
             </SettingsSection>
           </template>
 

@@ -127,6 +127,7 @@ test('rating preview, keyboard selection and Escape respect persisted reading da
     return route.fulfill({ json: {} })
   })
   await page.goto('/books/42')
+  await expect(page.getByRole('button', { name: 'Refresh metadata' }).locator('svg')).toBeVisible()
   await expect(page.getByText('Could not load your wishlist.')).toBeVisible()
   const stars = page.getByRole('radiogroup').getByRole('radio')
   await stars.nth(3).hover()
@@ -535,4 +536,119 @@ test('wishlist visibility and shared lists work in the mobile PWA', async ({ pag
   await expect(shared.getByRole('button', { name: /remove/i })).toHaveCount(0)
   await shared.getByRole('button', { name: 'Close shared wishlists' }).click()
   await expect(shared).toBeHidden()
+})
+
+test('moves a filtered shelf selection in bulk and can undo on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const books = Array.from({ length: 40 }, (_, index) => ({
+    id: index + 1,
+    title: index < 38 ? `River ${index + 1}` : `Mountain ${index + 1}`,
+    author: 'Fixture author',
+    cover: '/logo.png',
+    status: 'Unread',
+  }))
+  const ids = books.slice(0, 38).map(book => book.id)
+  await page.route('**/api/library/shelves', route => route.fulfill({ json: { shelves: [
+    { shelveId: 1, shelve: 'Livros' }, { shelveId: 2, shelve: 'Ficção' },
+  ] } }))
+  await page.route('**/api/library/shelves/Livros/books', route => route.fulfill({ json: books }))
+  await page.route('**/api/library/shelves/Livros/move-books', route => {
+    expect(route.request().method()).toBe('PUT')
+    expect(route.request().postDataJSON()).toEqual({ destination: 'Ficção', bookIds: ids })
+    return route.fulfill({ status: 204 })
+  })
+  await page.route('**/api/library/shelves/*/move-books', route => {
+    if (!decodeURIComponent(route.request().url()).includes('/Ficção/')) return route.fallback()
+    expect(route.request().postDataJSON()).toEqual({ destination: 'Livros', bookIds: ids })
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.goto('/library/shelve/Livros')
+  await page.getByRole('button', { name: 'Select books' }).click()
+  const search = page.getByPlaceholder('Search shelf...')
+  await search.fill('River')
+  await page.getByRole('button', { name: 'Select all 38 results' }).click()
+  await page.getByRole('button', { name: 'Move 38 books' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Move 38 books' })
+  await dialog.getByRole('radio', { name: 'Ficção' }).check()
+  await dialog.getByRole('button', { name: 'Move 38 books' }).click()
+  await expect(page.getByText('38 books moved to Ficção.')).toBeVisible()
+  await expect(search).toHaveValue('River')
+  await expect(page.getByText('No books found.')).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('checkbox', { name: 'Select River 1', exact: true })).toBeVisible()
+  await expect(search).toHaveValue('River')
+})
+
+test('reviews and retries failed ISBNs across multiple import batches on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const createdAtUtc = '2026-12-08T19:00:00Z'
+  const failures = [
+    { batchId: 'batch-1', shelfName: 'Ficção', isbn: '9789727594290' },
+    { batchId: 'batch-2', shelfName: 'História', isbn: '9789897731068' },
+    { batchId: 'batch-3', shelfName: 'Livros', isbn: '9789896600495' },
+  ].map((row, index) => ({ ...row, importId: 'import-' + index, position: 0, createdAtUtc,
+    reason: 'No metadata found\nGoodreads: Request timed out', batchFailureCount: 1 }))
+  const queued = new Set()
+  await page.route('**/api/imports', route => route.fulfill({ json: failures.map(row => ({
+    id: row.batchId, createdAtUtc, total: 1, succeeded: 0, failed: 1, pending: 0,
+    isbnFailureCount: 1, status: 'completedWithErrors',
+  })) }))
+  await page.route('**/api/imports/isbn-failures?**', route => {
+    const params = new URL(route.request().url()).searchParams
+    const resolved = params.get('resolved') === 'true'
+    const items = failures.filter(row => (!params.has('batchId') || row.batchId === params.get('batchId')) &&
+      queued.has(row.batchId) === resolved)
+    return route.fulfill({ json: { items, total: items.length, batchCount: items.length, page: 0 } })
+  })
+  await page.route('**/api/imports/*/retry', route => {
+    const row = failures.find(item => route.request().url().endsWith(item.batchId + '/retry'))
+    expect(route.request().postDataJSON()).toEqual({ items: [{ importId: row.importId, position: 0, isbn: row.isbn }] })
+    queued.add(row.batchId)
+    return route.fulfill({ status: 202, json: { id: row.batchId + '-retry' } })
+  })
+
+  await page.goto('/settings?section=imports')
+  await page.getByRole('button', { name: '1 ISBN failure' }).first().click()
+  await expect(page.getByText('Across 1 import batch')).toBeVisible()
+  await page.getByRole('button', { name: 'Show all batches' }).click()
+  await expect(page.getByText('Across 3 import batches')).toBeVisible()
+  await page.getByText('Extractor details').first().click()
+  await expect(page.getByText('Goodreads: Request timed out').first()).toBeVisible()
+  await page.getByRole('checkbox', { name: 'Select ISBN ' + failures[0].isbn }).check()
+  await page.getByRole('checkbox', { name: 'Select ISBN ' + failures[1].isbn }).check()
+  await page.getByRole('button', { name: 'Retry 2 selected' }).click()
+  await expect(page.getByText('1 ISBN to resolve')).toBeVisible()
+  await page.getByRole('button', { name: 'Resolved', exact: true }).click()
+  await expect(page.getByText('2 ISBNs resolved')).toBeVisible()
+  await expect(page.getByText('História', { exact: true })).toBeVisible()
+})
+
+test('assigns unshelved books in bulk and undoes the assignment', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const books = [{ id: 21, title: 'First book' }, { id: 22, title: 'Second book' }]
+  await page.route('**/api/library/unshelved/books', route => route.fulfill({ json: books }))
+  await page.route('**/api/library/shelves', route => route.fulfill({ json: { shelves: [{ shelveId: 1, shelve: 'Livros' }] } }))
+  const assignedAt = '2026-12-09T12:00:00Z'
+  await page.route('**/api/library/unshelved/move-books', route => {
+    expect(route.request().postDataJSON()).toEqual({ destination: 'Livros', bookIds: [21, 22] })
+    return route.fulfill({ json: { assignedAt } })
+  })
+  await page.route('**/api/library/shelves/Livros/undo-assignment', route => {
+    expect(route.request().postDataJSON()).toEqual({ bookIds: [21, 22], assignedAt })
+    return route.fulfill({ status: 204 })
+  })
+
+  await page.goto('/books')
+  await page.getByRole('link', { name: 'Organise unshelved books' }).click()
+  await page.getByRole('button', { name: 'Select books' }).click()
+  await page.getByRole('button', { name: 'Select all 2 results' }).click()
+  await page.getByRole('button', { name: 'Assign 2 books' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('radio', { name: 'Livros' }).check()
+  await dialog.getByRole('button', { name: 'Assign 2 books' }).click()
+  await expect(page.getByText('2 books assigned to Livros.')).toBeVisible()
+  await expect(page.getByText('No books found.')).toBeVisible()
+  await page.getByRole('button', { name: 'Undo' }).click()
+  await expect(page.getByRole('checkbox', { name: 'Select First book' })).toBeVisible()
 })

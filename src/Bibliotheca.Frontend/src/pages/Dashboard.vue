@@ -23,7 +23,7 @@
       <aside v-if="data.unshelvedCount || data.activeImports || data.recentFailedImports" class="work" aria-label="Library tasks">
         <div v-if="data.unshelvedCount">
           <span>{{ data.unshelvedCount }} {{ data.unshelvedCount === 1 ? 'book to shelve' : 'books to shelve' }}</span>
-          <RouterLink :to="{ name: 'all-books', hash: '#unshelved-books' }">Organise</RouterLink>
+          <RouterLink :to="{ path: '/library/unshelved' }">Organise</RouterLink>
         </div>
         <div v-if="data.activeImports || data.recentFailedImports">
           <span v-if="data.activeImports">Imports in progress: {{ data.activeImports }}.</span>

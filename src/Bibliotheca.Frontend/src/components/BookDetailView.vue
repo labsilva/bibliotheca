@@ -49,8 +49,9 @@
               <font-awesome-icon :icon="faImage" aria-hidden="true" />
             </button>
           </template>
-          <button :disabled="saving.refresh" title="Refresh metadata" @click="emit('refresh')">
-            <font-awesome-icon icon="fa-solid fa-refresh" />
+          <button type="button" :disabled="saving.refresh" title="Refresh metadata"
+                  aria-label="Refresh metadata" @click="emit('refresh')">
+            <font-awesome-icon :icon="faRotate" aria-hidden="true" />
             {{ saving.refresh ? '…' : '' }}
           </button>
           <button class="delete-action" @click="confirmOpen = true" :disabled="saving.delete" title="Delete">
@@ -139,7 +140,7 @@ import { computed, ref } from 'vue'
 import WishlistToggle from '@/components/WishlistToggle.vue'
 import { useWishlist } from '@/composables/useWishlist.js'
 
-import { faImage } from '@fortawesome/free-solid-svg-icons'
+import { faImage, faRotate } from '@fortawesome/free-solid-svg-icons'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import TagPicker from '@/components/TagPicker.vue'
 import ContributorsList from '@/components/ContributorsList.vue'

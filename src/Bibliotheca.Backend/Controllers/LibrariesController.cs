@@ -316,6 +316,141 @@ public class LibrariesController : Controller
         return Ok();
     }
 
+    [HttpGet("unshelved/books")]
+    [Authorize]
+    public Task<BookIndexItem[]> UnshelvedBooksAsync([FromServices] BibliothecaDbContext context, CancellationToken token)
+    {
+        var username = User.GetUsername();
+        return context.Books.AsNoTracking().Where(book => !book.Users.Any(row => row.User.Name == username))
+            .OrderBy(book => book.Title).ThenBy(book => book.BookId)
+            .Select(book => new BookIndexItem
+            {
+                Id = book.BookId, Title = book.Title, Subtitle = book.Subtitle,
+                Author = string.Join(", ", book.Authors.Select(author => author.AuthorName)),
+                Status = "Unshelved", Cover = $"/api/books/{book.BookId}/cover"
+            }).ToArrayAsync(token);
+    }
+
+    [HttpPut("unshelved/move-books")]
+    [Authorize]
+    [RequestSizeLimit(256 * 1024)]
+    public async Task<IActionResult> AssignUnshelvedAsync([FromServices] BibliothecaDbContext context,
+        MoveShelfBooksRequest request, CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(request.Destination) || !ValidBooks(request.BookIds))
+            return BadRequest("Choose a destination shelf and at least one book.");
+
+        var username = User.GetUsername();
+        await using var transaction = await context.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable, token);
+        var destination = await context.Shelves.AsTracking()
+            .FirstOrDefaultAsync(shelf => shelf.User.Name == username && shelf.ShelveName == request.Destination, token);
+        if (destination is null) return NotFound();
+
+        var ids = request.BookIds.Distinct().ToArray();
+        if (await context.Books.CountAsync(book => ids.Contains(book.BookId) &&
+            !book.Users.Any(row => row.UserId == destination.UserId), token) != ids.Length)
+            return SelectionChanged();
+
+        var assignedAt = DateTime.UtcNow;
+        context.UsersBooks.AddRange(ids.Select(id => new UserBook
+        {
+            UserId = destination.UserId, BookId = id,
+            ShelveId = destination.ShelveId, Shelve = destination,
+            ReadingStatus = BookReadingStatus.Unread, ModifiedOn = assignedAt,
+            AddedToFavoritesAt = destination.IsFavorites ? assignedAt : null
+        }));
+        await context.SaveChangesAsync(token);
+        await transaction.CommitAsync(token);
+        return Ok(new { AssignedAt = assignedAt });
+    }
+
+    [HttpPut("shelves/{sourceName}/undo-assignment")]
+    [Authorize]
+    [RequestSizeLimit(256 * 1024)]
+    public async Task<IActionResult> UndoAssignmentAsync([FromServices] BibliothecaDbContext context,
+        string sourceName, UndoShelfAssignmentRequest request, CancellationToken token)
+    {
+        if (!ValidBooks(request.BookIds) || request.AssignedAt == default)
+            return BadRequest("Choose an assignment to undo.");
+
+        var username = User.GetUsername();
+        await using var transaction = await context.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable, token);
+        var ids = request.BookIds.Distinct().ToArray();
+        var rows = await context.UsersBooks.AsTracking().Where(row => row.User.Name == username && ids.Contains(row.BookId))
+            .Include(row => row.Shelve).ThenInclude(shelf => shelf.User).ToArrayAsync(token);
+        if (rows.Length == 0) return NoContent();
+        if (rows.Length != ids.Length || rows.Any(row => row.Shelve.User.Name != username ||
+            row.Shelve.ShelveName != sourceName || row.ModifiedOn != request.AssignedAt ||
+            row.ReadingStatus != BookReadingStatus.Unread || row.ReadingTimestamp.HasValue ||
+            row.Rating.HasValue || row.Comments is not null || row.Favorite ||
+            row.AddedToFavoritesAt != (row.Shelve.IsFavorites ? request.AssignedAt : null)))
+            return SelectionChanged();
+
+        context.UsersBooks.RemoveRange(rows);
+        await context.SaveChangesAsync(token);
+        await transaction.CommitAsync(token);
+        return NoContent();
+    }
+
+    private static bool ValidBooks(int[]? ids) => ids is { Length: > 0 } && ids.All(id => id > 0);
+
+    private ObjectResult SelectionChanged() => Problem(statusCode: StatusCodes.Status409Conflict,
+        detail: "The selection has changed. Reload the shelf and select the books again.");
+
+    public sealed record UndoShelfAssignmentRequest(int[] BookIds, DateTime AssignedAt);
+
+    [HttpPut("shelves/{sourceName}/move-books")]
+    [Authorize]
+    [RequestSizeLimit(256 * 1024)]
+    public async Task<IActionResult> MoveBooksAsync(
+        [FromServices] BibliothecaDbContext context, string sourceName, MoveShelfBooksRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Destination) || !ValidBooks(request.BookIds))
+            return Problem(statusCode: StatusCodes.Status400BadRequest,
+                detail: "Choose a destination shelf and at least one book.");
+
+        var username = User.GetUsername();
+        await using var transaction = await context.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable, cancellationToken);
+        var shelves = await context.Shelves.AsTracking()
+            .Where(shelf => shelf.User.Name == username &&
+                (shelf.ShelveName == sourceName || shelf.ShelveName == request.Destination))
+            .ToArrayAsync(cancellationToken);
+        var source = shelves.FirstOrDefault(shelf => shelf.ShelveName == sourceName);
+        var destination = shelves.FirstOrDefault(shelf => shelf.ShelveName == request.Destination);
+        if (source is null || destination is null) return NotFound();
+        if (source.ShelveId == destination.ShelveId)
+            return Problem(statusCode: StatusCodes.Status400BadRequest, detail: "Choose another shelf.");
+
+        var ids = request.BookIds.Distinct().ToArray();
+        var books = await context.UsersBooks.AsTracking().Include(book => book.Shelve)
+            .Where(book => book.UserId == source.UserId && book.Shelve.UserId == source.UserId &&
+                ids.Contains(book.BookId))
+            .ToArrayAsync(cancellationToken);
+        // A retry after a lost response must not change data already committed.
+        if (books.Length == ids.Length && books.All(book => book.Shelve.ShelveId == destination.ShelveId))
+            return NoContent();
+        if (books.Length != ids.Length || books.Any(book => book.Shelve.ShelveId != source.ShelveId))
+            return SelectionChanged();
+
+        var now = DateTime.Now;
+        foreach (var book in books)
+        {
+            book.ShelveId = destination.ShelveId;
+            book.Shelve = destination;
+            if (destination.IsFavorites && !source.IsFavorites)
+                book.AddedToFavoritesAt = now;
+        }
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return NoContent();
+    }
+
+    public sealed record MoveShelfBooksRequest(string Destination, int[] BookIds);
+
     [HttpDelete]
     [Route("shelves/{name}/books/{bookId}")]
     [Authorize]

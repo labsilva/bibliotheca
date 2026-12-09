@@ -12,7 +12,7 @@ public sealed class BookImportQueue(BibliothecaDbContext database, BookImportSig
     public const int Capacity = 100;
 
     public async Task<IActionResult> SubmitAsync(string owner, string[] isbns, CancellationToken cancellationToken,
-        int? shelfId = null, Guid? batchId = null)
+        int? shelfId = null, Guid? batchId = null, IReadOnlyList<IsbnRetrySource>? retrySources = null)
     {
         if (batchId.HasValue)
         {
@@ -56,6 +56,17 @@ public sealed class BookImportQueue(BibliothecaDbContext database, BookImportSig
 
         var import = new BookImport { Owner = owner, Isbns = isbns, Total = isbns.Length, ShelfId = shelfId, BatchId = batchId };
         database.BookImports.Add(import);
+        if (retrySources is not null)
+        {
+            foreach (var source in retrySources.Distinct())
+            {
+                database.ImportRetryLinks.Add(new ImportRetryLink
+                {
+                    SourceImportId = source.ImportId, SourcePosition = source.Position,
+                    RetryImportId = import.Id, RetryPosition = Array.IndexOf(isbns, source.Isbn),
+                });
+            }
+        }
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         signal.Notify();
@@ -158,3 +169,5 @@ public sealed record BookImportStatus(Guid Id, string Status, DateTime CreatedAt
 }
 
 public sealed record IsbnImportFailure(int Position, string Isbn, string Reason);
+
+public sealed record IsbnRetrySource(Guid ImportId, int Position, string Isbn);

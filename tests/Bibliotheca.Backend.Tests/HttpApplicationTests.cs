@@ -951,6 +951,16 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var persisted = Assert.Single(page!.Items);
             Assert.Equal(failure.Id, persisted.ImportId);
             Assert.Contains("FixtureBookFetcher: No match reported by the extractor", persisted.Reason);
+            const string inbox = "/api/imports/isbn-failures";
+            var outstanding = await client.GetFromJsonAsync<ImportFailurePage>(inbox);
+            var original = Assert.Single(outstanding!.Items);
+            Assert.Equal(1, outstanding.BatchCount);
+            Assert.Equal(batchId, original.BatchId);
+            Assert.Equal(persisted.ImportId, original.ImportId);
+            Assert.NotNull(original.ShelfName);
+            Assert.Equal(1, original.BatchFailureCount);
+            Assert.Empty((await client.GetFromJsonAsync<ImportFailurePage>(inbox + "?batchId=" + Guid.NewGuid()))!.Items);
+
             using var rejectedRetry = await client.PostAsJsonAsync($"/api/imports/{batchId}/retry",
                 new { items = new[] { new { importId = failure.Id, position = 1, isbn = corrected } } });
             Assert.Equal(HttpStatusCode.BadRequest, rejectedRetry.StatusCode);
@@ -962,6 +972,12 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal(1, completedRetry.Total);
             Assert.Equal(1, completedRetry.Succeeded);
             Assert.Equal(shelfId, completedRetry.ShelfId);
+            Assert.Empty((await client.GetFromJsonAsync<ImportFailurePage>(inbox))!.Items);
+            var resolved = Assert.Single((await client.GetFromJsonAsync<ImportFailurePage>(inbox + "?resolved=true"))!.Items);
+            Assert.Equal(original.ImportId, resolved.ImportId);
+            Assert.Equal(failed, resolved.Isbn);
+            Assert.False(resolved.Retrying);
+
 
             using var scope = factory.Services.CreateScope();
             var database = scope.ServiceProvider.GetRequiredService<BibliothecaDbContext>();

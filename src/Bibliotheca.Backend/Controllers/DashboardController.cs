@@ -74,7 +74,7 @@ public class DashboardController : Controller
             ReadByMonth = months,
             Activity = activity,
             Shelves = shelves,
-            UnshelvedCount = await context.Books.CountAsync(book => !book.Users.Any(), cancellationToken),
+            UnshelvedCount = await context.Books.CountAsync(book => !book.Users.Any(row => row.User.Name == username), cancellationToken),
             ActiveImports = await imports.CountAsync(import => import.CompletedAtUtc == null, cancellationToken),
             RecentFailedImports = await imports.CountAsync(import =>
                 import.CompletedAtUtc >= cutoff && import.Failed > 0, cancellationToken)

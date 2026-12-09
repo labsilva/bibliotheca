@@ -564,11 +564,27 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
                 .EvaluateAllAsync<string[]>("elements => elements.slice(0, 16).map(element => element.textContent.slice(0, 32768))");
             links = links.Concat(blocks.SelectMany(AuthorUrls)).ToArray();
         }
-        if (!links.Any(link => AuthorBiographyResult.Normalize(link[1]) == expected &&
+        if (!links.Any(link => CreditMatches(link[1]) &&
             Uri.TryCreate(edition, link[0], out var actual) &&
             AuthorBiographyResult.SameProfile(policy, profile, actual))) return false;
         AuthorEvidence.TryAdd((edition, profile, expected), 0);
         return true;
+
+        bool CreditMatches(string credit)
+        {
+            if (AuthorBiographyResult.Normalize(credit) == expected) return true;
+            if (policy?.AllowInvertedCredit != true) return false;
+            return AuthorBiographyResult.Normalize(InvertCredit(credit)) ==
+                AuthorBiographyResult.Normalize(InvertCredit(name));
+        }
+
+        static string InvertCredit(string credit)
+        {
+            var parts = credit.Split(',');
+            return parts.Length == 2 && parts.All(part => !string.IsNullOrWhiteSpace(part))
+                ? parts[1] + " " + parts[0]
+                : credit;
+        }
     }
 
     private static IReadOnlyList<string[]> AuthorUrls(string block)

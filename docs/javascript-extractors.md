@@ -120,6 +120,25 @@ ID before and after the restart and verify an ISBN lookup and cover import.
 Restore the previous script and restart to roll back. To return to the
 previous configuration, set `Extractors__Providers__bertrand__Enabled=false` and restart the API.
 
+## Biblio.pt
+
+The bundled `biblio` package looks up metadata and covers by ISBN-13.
+It also follows verified author credits from matching listings to biographies
+when available. It requires no credentials. Cover images may be stock photos.
+If you restrict resource origins, allow `https://d3525k1ryd2155.cloudfront.net`
+in addition to `https://biblio.pt`.
+
+Use an API build that supports the manifest’s `allowInvertedCredit` option.
+For a custom installation, copy the complete `extractors/biblio` package and
+restart the API. To roll back, restore the previous package or set
+`Extractors__Providers__biblio__Enabled=false` and restart the API.
+
+```sh
+dotnet Bibliotheca.Backend.dll extractors check biblio metadata --isbn 9780708860731
+dotnet Bibliotheca.Backend.dll extractors check biblio cover --isbn 9780708860731
+dotnet Bibliotheca.Backend.dll extractors check biblio authorBiography --name "Anne Rice" --isbn 9780708860731
+```
+
 ## AbeBooks
 
 The bundled `abebooks` package looks up metadata and covers by ISBN-13.

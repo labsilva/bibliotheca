@@ -103,6 +103,38 @@ public class CatalogueTests
     }
 
     [Fact]
+    public async Task AssignsBooksUnshelvedForThisReaderAndUndoesOnlyUntouchedAssignments()
+    {
+        await using var db = await CreateDatabaseAsync();
+        var (book, alice, bob) = await SeedBookAsync(db);
+        var controller = new LibrariesController { ControllerContext = ContextFor("alice") };
+        await db.UsersBooks.Where(row => row.UserId == alice.UserId).ExecuteDeleteAsync();
+        Assert.Equal(book.BookId, Assert.Single(await controller.UnshelvedBooksAsync(db, default)).Id);
+        Assert.IsType<NotFoundResult>(await controller.AssignUnshelvedAsync(db, new("bob shelf", [book.BookId]), default));
+
+        Assert.Equal(409, Assert.IsType<ObjectResult>(await controller.AssignUnshelvedAsync(
+            db, new("alice shelf", [book.BookId, book.BookId + 1]), default)).StatusCode);
+        Assert.Single(await controller.UnshelvedBooksAsync(db, default));
+
+        Assert.IsType<OkObjectResult>(await controller.AssignUnshelvedAsync(db, new("alice shelf", [book.BookId]), default));
+        Assert.Empty(await controller.UnshelvedBooksAsync(db, default));
+        var assigned = await db.UsersBooks.SingleAsync(row => row.UserId == alice.UserId);
+        var undo = new LibrariesController.UndoShelfAssignmentRequest([book.BookId], assigned.ModifiedOn!.Value);
+        Assert.IsType<NoContentResult>(await controller.UndoAssignmentAsync(db, "alice shelf", undo, default));
+        Assert.Single(await controller.UnshelvedBooksAsync(db, default));
+
+        Assert.IsType<OkObjectResult>(await controller.AssignUnshelvedAsync(db, new("alice shelf", [book.BookId]), default));
+        assigned = await db.UsersBooks.AsTracking().SingleAsync(row => row.UserId == alice.UserId);
+        assigned.Comments = "Keep this note";
+        await db.SaveChangesAsync();
+        undo = undo with { AssignedAt = assigned.ModifiedOn!.Value };
+        Assert.Equal(409, Assert.IsType<ObjectResult>(await controller.UndoAssignmentAsync(
+            db, "alice shelf", undo, default)).StatusCode);
+        Assert.Equal("Keep this note", (await db.UsersBooks.SingleAsync(row => row.UserId == alice.UserId)).Comments);
+        Assert.Equal(bob.Comments, (await db.UsersBooks.SingleAsync(row => row.UserId == bob.UserId)).Comments);
+    }
+
+    [Fact]
     public async Task MovingAndUnshelvingBookOnlyAffectsCurrentUser()
     {
         await using var db = await CreateDatabaseAsync();

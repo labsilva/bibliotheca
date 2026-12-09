@@ -48,7 +48,7 @@ public class BooksController : Controller
                 book.Authors.Any(author => author.AuthorName.Contains(term)));
         }
         if (list == "unshelved")
-            query = query.Where(book => !book.Users.Any());
+            query = query.Where(book => !book.Users.Any(row => row.User.Name == username));
 
         var readingStatus = list == "read" ? BookReadingStatus.Read : BookReadingStatus.Reading;
         if (personal)

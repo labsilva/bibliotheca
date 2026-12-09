@@ -1,0 +1,15 @@
+{
+  "id": "biblio",
+  "name": "Biblio.pt",
+  "contractVersion": 1,
+  "entry": "extract.js",
+  "operations": ["metadata", "cover", "authorBiography"],
+  "navigationOrigins": ["https://biblio.pt"],
+  "resourceOrigins": ["https://biblio.pt", "https://d3525k1ryd2155.cloudfront.net"],
+  "authorEvidence": {
+    "linkSelector": "#isbn-details a.urlfact-creator[href*='/autores/']",
+    "profilePath": "^/autores/[^/]+/([0-9]+)/?$",
+    "editionPath": "^/(?:livro/[^/]+/[0-9]+|[0-9]{13})/?$",
+    "allowInvertedCredit": true
+  }
+}

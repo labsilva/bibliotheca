@@ -267,6 +267,97 @@ public class JavaScriptExtractorTests
     }
 
     [ExtractorBrowserFact]
+    public async Task BiblioReadsConfirmedEditionAndVerifiesInvertedAuthorCredit()
+    {
+        const string origin = "https://biblio.pt";
+        const string listing = "/livro/example/1";
+        const string profile = "/autores/jane-doe/12";
+        const string image = "https://d3525k1ryd2155.cloudfront.net/cover.png";
+        var coverBytes = new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 };
+        var listingIsbn = Isbn;
+        var editionIsbn = Isbn;
+        var profileRequests = 0;
+        var runtime = new ExtractorRuntime(Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions()),
+            new FixtureClientFactory(request =>
+            {
+                if (request.RequestUri!.AbsoluteUri == image)
+                    return new(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(coverBytes) { Headers = { ContentType = new("image/png") } }
+                    };
+
+                return request.RequestUri.AbsolutePath switch
+                {
+                    "/" + Isbn => Html(Edition(editionIsbn, "Jane Doe") + $$"""
+                        <div id="page-content"><a href="{{listing}}">Listing</a></div>
+                        <section id="biblio-summary"><div>Synopsis.</div></section>
+                        <img id="main-image" src="{{image}}">
+                        """),
+                    listing => Html(Edition(listingIsbn, $"""<a class="urlfact-creator" href="{profile}">Doe, Jane</a>""")),
+                    profile => AuthorProfile(),
+                    _ => new(HttpStatusCode.NotFound)
+                };
+            }));
+
+        var folder = Path.Combine(AppContext.BaseDirectory, "bundled-extractors", "biblio");
+        var manifest = JsonSerializer.Deserialize<ExtractorManifest>(
+            await File.ReadAllTextAsync(Path.Combine(folder, "manifest.json")), AuthorBiographyResult.JsonOptions)!;
+        var definition = new ExtractorDefinition(manifest with { RequireAuthorEvidence = true },
+            await File.ReadAllTextAsync(Path.Combine(folder, manifest.Entry)), manifest.Priority);
+        var fetcher = new JavaScriptExtractorFetcher(definition, runtime);
+        var lookup = new JavaScriptAuthorBiographyLookup(definition, runtime);
+        AuthorBiographyEdition[] editions = [new(Isbn)];
+
+        var book = await fetcher.FetchBookAsync(Isbn, default);
+        Assert.True(book.Success);
+        Assert.Equal("Example", book.Title);
+        Assert.Equal(["Jane Doe"], book.Authors);
+        Assert.Equal("Publisher", book.PublishedBy);
+        Assert.Equal(new DateTime(1981, 1, 1), book.PublishedOn);
+        Assert.Equal("Synopsis.", book.Metadata[FetchedBook.FetchedBookMetadataSynopsis]);
+        Assert.Equal("368", book.Metadata[FetchedBook.FetchedBookMetadataTotalPages]);
+
+        var cover = await fetcher.FetchCoverAsync(Isbn, default);
+        Assert.True(cover.Success);
+        Assert.Equal(image, cover.Url);
+        Assert.Equal(coverBytes, cover.Image);
+
+        var biography = await lookup.FindAsync("Jane Doe", editions, default);
+        Assert.Equal("A biography.", biography?.Biography);
+        Assert.Equal(origin + profile, biography?.SourceUrl);
+
+        listingIsbn = "9780708860731";
+        Assert.Null(await lookup.FindAsync("Jane Doe", editions, default));
+        Assert.Equal(1, profileRequests);
+
+        editionIsbn = listingIsbn;
+        Assert.False((await fetcher.FetchBookAsync(Isbn, default)).Success);
+        Assert.False((await fetcher.FetchCoverAsync(Isbn, default)).Success);
+
+        HttpResponseMessage AuthorProfile()
+        {
+            Interlocked.Increment(ref profileRequests);
+            return Html("""
+                <main id="primary"><header class="page-head">
+                  <h1>Jane Doe <span>(1941 – 2021)</span></h1>
+                  <p class="lead">A biography.</p>
+                </header></main>
+                """);
+        }
+
+        static string Edition(string isbn, string author) => $$"""
+            <section id="isbn-details"><ul>
+              <li><span class="term">Título</span><span class="def">Example</span></li>
+              <li><span class="term">Autor</span><span class="def">{{author}}</span></li>
+              <li><span class="term">Editorial</span><span class="def">Publisher</span></li>
+              <li><span class="term">Data de publicação</span><span class="def">1981</span></li>
+              <li><span class="term">Páginas</span><span class="def">368</span></li>
+              <li><span class="term">ISBN</span><span class="def">{{isbn}} / 2047330084</span></li>
+            </ul></section>
+            """;
+    }
+
+    [ExtractorBrowserFact]
     public async Task BiographyPilotsRequireAConfirmedEditionAndUnambiguousAuthor()
     {
         foreach (var id in new[] { "wook", "bertrand", "goodreads" })

@@ -8,7 +8,7 @@ internal sealed record ExtractorManifest(string Id, int ContractVersion, string 
 
 internal sealed record AuthorEvidenceSettings(string LinkSelector, string? NameSelector = null,
     string? ProfilePath = null, string? EditionPath = null, string? CreditFragmentPrefix = null,
-    bool ReadJsonLd = false, bool AcceptEditionReference = false);
+    bool ReadJsonLd = false, bool AcceptEditionReference = false, bool AllowInvertedCredit = false);
 
 internal sealed record AuthorRefreshSettings(int Order = 100, bool RunWithExistingBiography = false,
     bool ReportAmbiguity = false, int? ReplaceShortBiographyUnder = null,

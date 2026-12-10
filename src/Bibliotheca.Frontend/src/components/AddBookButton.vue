@@ -14,21 +14,29 @@ defineEmits(['click'])
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: .45rem;
+  gap: .35rem;
   min-width: 44px;
-  height: 44px;
-  padding: 0 .75rem;
+  height: 36px;
+  padding: 0 .55rem;
   border: 1px solid var(--brand);
   border-radius: 10px;
   background: #2759ba;
   color: #f0f5ff;
   font: inherit;
+  font-size: .875rem;
   font-weight: 650;
   white-space: nowrap;
 }
 .add-book:hover, .add-book:focus-visible { background: #3067cf; }
 @media (max-width: 768px) {
-  .add-book { padding: 0; }
+  .add-book {
+    box-sizing: border-box;
+    height: 44px;
+    padding: 0;
+    border: 4px solid transparent;
+    border-radius: 12px;
+    background-clip: padding-box;
+  }
   .add-book span { display: none; }
 }
 </style>

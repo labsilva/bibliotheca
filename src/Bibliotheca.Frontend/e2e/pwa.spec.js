@@ -763,6 +763,7 @@ test('dashboard insights use library data and follow saved panel preferences', a
   const year = new Date().getFullYear()
   const author = { id: 1, name: 'Ursula K. Le Guin' }
   const fantasy = { id: 2, name: 'Fantasy' }
+  const series = { id: 3, name: 'Earthsea' }
   let settings = {}
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'share', { value: async data => { window.sharedReview = data } })
@@ -784,9 +785,9 @@ test('dashboard insights use library data and follow saved panel preferences', a
   } }))
   await page.route('**/api/dashboard/library-insights', route => route.fulfill({ json: [
     { id: 1, title: 'A Wizard of Earthsea', publicationYear: 1968, status: 'Read',
-      finishedOn: year + '-01-12', pages: 200, favorite: true, authors: [author], genres: [fantasy] },
+      finishedOn: year + '-01-12', pages: 200, favorite: true, authors: [author], genres: [fantasy], series },
     { id: 2, title: 'The Tombs of Atuan', publicationYear: 1971, status: 'Unread',
-      pages: 170, authors: [author], genres: [fantasy] },
+      pages: 170, authors: [author], genres: [fantasy], series },
   ] }))
   await page.route('**/api/account/settings', route => {
     if (route.request().method() === 'PATCH') Object.assign(settings, route.request().postDataJSON().library)
@@ -805,7 +806,14 @@ test('dashboard insights use library data and follow saved panel preferences', a
   await review.getByRole('button', { name: 'Export PDF' }).click()
   await expect.poll(() => page.evaluate(() => window.printedReview)).toContain('A Wizard of Earthsea')
   const graph = page.getByRole('region', { name: 'Library constellation' })
-  await graph.getByRole('button', { name: /The Tombs of Atuan ·/ }).click()
+  await graph.getByRole('button', { name: 'Authors' }).click()
+  await graph.getByRole('button', { name: 'Genres' }).click()
+  await expect(graph.getByText('Turn on a connection type')).toBeVisible()
+  await graph.getByRole('button', { name: 'Series' }).click()
+  await graph.getByRole('button', { name: 'Zoom in' }).click()
+  await expect(graph.getByText('125%')).toBeVisible()
+  await graph.getByRole('button', { name: 'Zoom out' }).click()
+  await graph.getByRole('button', { name: 'The Tombs of Atuan · Earthsea' }).click()
   await expect(graph.getByRole('link', { name: 'Open book' })).toHaveAttribute('href', '/books/2')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 

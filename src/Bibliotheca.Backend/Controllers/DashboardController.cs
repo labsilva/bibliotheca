@@ -58,6 +58,20 @@ public class DashboardController : Controller
         var cutoff = DateTime.UtcNow.AddDays(-7);
         var imports = context.BookImports.Where(import => import.Owner == username);
 
+        var currentBooks = await userBooks.Where(book => book.ReadingStatus == BookReadingStatus.Reading)
+            .OrderByDescending(book => book.ModifiedOn).ThenBy(book => book.BookId)
+            .Select(BookProjection).ToArrayAsync(cancellationToken);
+        var genres = await userBooks.SelectMany(book => book.Book.Genres!)
+            .GroupBy(genre => new { genre.BookGenreId, genre.Genre })
+            .Select(group => new { Id = group.Key.BookGenreId, Name = group.Key.Genre, Count = group.Count() })
+            .OrderByDescending(row => row.Count).ThenBy(row => row.Name).ThenBy(row => row.Id)
+            .Take(5).Select(row => new DashboardBreakdown(row.Id, row.Name, row.Count)).ToArrayAsync(cancellationToken);
+        var topAuthors = await userBooks.SelectMany(book => book.Book.Authors!)
+            .GroupBy(author => new { author.AuthorId, author.AuthorName })
+            .Select(group => new { Id = group.Key.AuthorId, Name = group.Key.AuthorName, Count = group.Count() })
+            .OrderByDescending(row => row.Count).ThenBy(row => row.Name).ThenBy(row => row.Id)
+            .Take(5).Select(row => new DashboardBreakdown(row.Id, row.Name, row.Count)).ToArrayAsync(cancellationToken);
+
         var model = new DashboardModel
         {
             CurrentYearReadBooks = new DashboardPanel { Title = "Books read this year", Description = "Books in your library that been read this year", Count = months.Sum() },
@@ -65,9 +79,11 @@ public class DashboardController : Controller
             UnreadBooks = new DashboardPanel { Title = "Unread books", Description = "Books in your library that are yet to be read", Count = counts.GetValueOrDefault(BookReadingStatus.Unread) },
             ReadingBooks = new DashboardPanel { Title = "Reading books", Description = "Books in your library that are currently being read", Count = counts.GetValueOrDefault(BookReadingStatus.Reading) },
             TotalPagesRead = new DashboardPanel { Title = "Total pages read", Description = "Sum of pages in your read books", Count = await TotalPagesReadAsync(context, username, cancellationToken) },
-            CurrentBook = await userBooks.Where(book => book.ReadingStatus == BookReadingStatus.Reading)
-                .OrderByDescending(book => book.ModifiedOn).ThenBy(book => book.BookId)
-                .Select(BookProjection).FirstOrDefaultAsync(cancellationToken),
+            CurrentBook = currentBooks.FirstOrDefault(),
+            CurrentBooks = currentBooks,
+            Genres = genres,
+            TopAuthors = topAuthors,
+            UnclassifiedBooks = await userBooks.CountAsync(book => !book.Book.Genres!.Any(), cancellationToken),
             NextBooks = await userBooks.Where(book => book.ReadingStatus == BookReadingStatus.Unread)
                 .OrderBy(book => book.Book.CreatedAt).ThenBy(book => book.BookId)
                 .Take(3).Select(BookProjection).ToArrayAsync(cancellationToken),
@@ -86,7 +102,8 @@ public class DashboardController : Controller
     private static readonly Expression<Func<UserBook, DashboardBook>> BookProjection = book => new DashboardBook(
         book.BookId, book.Book.Title,
         string.Join(", ", book.Book.Authors!.OrderBy(author => author.AuthorId).Select(author => author.AuthorName)),
-        book.Shelve == null ? null : book.Shelve.ShelveName);
+        book.Shelve == null ? null : book.Shelve.ShelveName,
+        book.ReadingStartedAtUtc.HasValue ? DateTime.SpecifyKind(book.ReadingStartedAtUtc.Value, DateTimeKind.Utc) : null);
 
     private static async Task<int> TotalPagesReadAsync(BibliothecaDbContext context, string username, CancellationToken cancellationToken)
     {

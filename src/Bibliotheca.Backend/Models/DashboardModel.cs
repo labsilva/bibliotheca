@@ -8,6 +8,10 @@ public record DashboardModel
     public DashboardPanel ReadingBooks { get; init; }
     public DashboardPanel TotalPagesRead { get; init; }
     public DashboardBook? CurrentBook { get; init; }
+    public DashboardBook[] CurrentBooks { get; init; } = [];
+    public DashboardBreakdown[] Genres { get; init; } = [];
+    public DashboardBreakdown[] TopAuthors { get; init; } = [];
+    public int UnclassifiedBooks { get; init; }
     public DashboardBook[] NextBooks { get; init; } = [];
     public int[] ReadByMonth { get; init; } = new int[12];
     public DashboardActivity[] Activity { get; init; } = [];
@@ -17,9 +21,10 @@ public record DashboardModel
     public int RecentFailedImports { get; init; }
 }
 
-public record DashboardBook(int Id, string Title, string Author, string? Shelf);
+public record DashboardBook(int Id, string Title, string Author, string? Shelf, DateTime? ReadingStartedAtUtc = null);
 public record DashboardActivity(int Id, string Title, DateTime Date, string Kind);
 public record DashboardShelf(string Name, int Count);
+public record DashboardBreakdown(int Id, string Name, int Count);
 
 public record DashboardPanel
 {

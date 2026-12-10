@@ -88,7 +88,10 @@ test('settings shows provider readiness in the mobile PWA and handles offline mo
 test('the homepage connects personal reading, tasks and the reading year', async ({ page }) => {
   const stats = {
     currentYearReadBooks: { count: 2 }, readBooks: { count: 79 }, totalPagesRead: { count: 42715 },
-    currentBook: { id: 42, title: 'Matilda', author: 'Roald Dahl' },
+    currentBooks: [{ id: 42, title: 'Matilda', author: 'Roald Dahl' }, { id: 44, title: 'Fahrenheit 451', author: 'Ray Bradbury', readingStartedAtUtc: '2026-01-03T19:00:00Z' }],
+    readingBooks: { count: 2 }, unreadBooks: { count: 9 },
+    genres: [{ id: 1, name: 'Fiction', count: 15 }], unclassifiedBooks: 3,
+    topAuthors: [{ id: 1, name: 'Roald Dahl', count: 4 }],
     nextBooks: [{ id: 43, title: 'Next book', shelf: 'Favorites' }],
     unshelvedCount: 2, activeImports: 1, recentFailedImports: 1,
     readByMonth: [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -96,9 +99,28 @@ test('the homepage connects personal reading, tasks and the reading year', async
     shelves: [{ name: 'Favorites', count: 1 }],
   }
   await page.route('**/api/dashboard', route => route.fulfill({ json: stats }))
+  await page.route('**/api/library/books?**', route => {
+    const query = new URL(route.request().url()).searchParams
+    const filtered = query.get('genreId') === '1' || query.get('authorId') === '1'
+    return route.fulfill({ json: { total: filtered ? 1 : 0, items: filtered ? [{ id: 45, title: 'Filtered book' }] : [] } })
+  })
   await page.route('**/api/library/unshelved/books', route => route.fulfill({ json: [] }))
   await page.goto('/dashboard')
   await expect(page.getByRole('link', { name: 'Open book' })).toHaveAttribute('href', '/books/42')
+  await page.getByRole('button', { name: 'Next book' }).click()
+  await expect(page.getByRole('link', { name: 'Open book' })).toHaveAttribute('href', '/books/44')
+  await page.getByRole('button', { name: 'Next book' }).click()
+  await expect(page.getByRole('link', { name: 'Open book' })).toHaveAttribute('href', '/books/42')
+  const library = page.getByRole('region', { name: 'My library' })
+  await expect(library.getByText('90 books', { exact: true })).toBeVisible()
+  await expect(library.getByRole('region', { name: 'Books by genre' })).toContainText('Unclassified')
+  await expect(library.getByRole('region', { name: 'Top authors' })).toContainText('Roald Dahl')
+  for (const [label, filter] of [['Fiction', 'genreId'], ['Roald Dahl', 'authorId']]) {
+    await library.getByRole('link', { name: label }).click()
+    await expect(page).toHaveURL(new RegExp('/library[?]' + filter + '=1'))
+    await expect(page.getByRole('link', { name: 'Filtered book', exact: false })).toBeVisible()
+    await page.goBack()
+  }
   await expect(page.getByRole('link', { name: 'Organise' })).toHaveAttribute('href', '/library/unshelved')
   await expect(page.getByRole('link', { name: 'See my unread books' })).toHaveAttribute('href', '/library#unread-books')
   await expect(page.getByRole('list', { name: 'Books finished by month' }).getByRole('listitem')).toHaveCount(12)
@@ -110,7 +132,9 @@ test('the homepage connects personal reading, tasks and the reading year', async
   await page.setViewportSize({ width: 390, height: 844 })
   await page.reload()
   await expect(page.getByRole('button', { name: 'Fechar menu lateral' })).toHaveCount(0)
-  await expect(page.getByRole('link', { name: 'Open book' })).toBeVisible()
+  await page.getByRole('button', { name: 'Previous book' }).click()
+  await expect(page.getByRole('link', { name: 'Open book' })).toHaveAttribute('href', '/books/44')
+  await expect(page.locator('.featured-book time')).toHaveAttribute('datetime', '2026-01-03T19:00:00Z')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   if (screenshotDir) await page.screenshot({ path: screenshotDir + '/homepage-mobile.png', fullPage: true })
 

@@ -50,6 +50,14 @@ public class CatalogueTests
         var (book, alice, bob) = await SeedBookAsync(db);
         var controller = BooksControllerFor(alice.User.Name);
 
+        Assert.IsType<OkResult>(await controller.UpdateStatusAsync(db, book.BookId, new() { Status = "Reading" }, default));
+        var started = await db.UsersBooks.Where(row => row.UserId == alice.UserId)
+            .Select(row => row.ReadingStartedAtUtc).SingleAsync();
+        Assert.NotNull(started);
+        Assert.IsType<OkResult>(await controller.UpdateStatusAsync(db, book.BookId, new() { Status = "Reading" }, default));
+        Assert.Equal(started, await db.UsersBooks.Where(row => row.UserId == alice.UserId)
+            .Select(row => row.ReadingStartedAtUtc).SingleAsync());
+
         Assert.IsType<OkResult>(await controller.UpdateStatusAsync(db, book.BookId, new() { Status = "Read" }, default));
         Assert.IsType<OkResult>(await controller.UpdateRatingAsync(db, book.BookId, new() { Rating = 5 }, default));
         Assert.IsType<OkResult>(await controller.UpdateCommnetsAsync(db, book.BookId, new() { Comments = "Finished it" }, default));
@@ -58,6 +66,7 @@ public class CatalogueTests
         var updated = await db.UsersBooks.SingleAsync(row => row.BookId == book.BookId && row.UserId == alice.UserId);
         Assert.Equal(BookReadingStatus.Read, updated.ReadingStatus);
         Assert.NotNull(updated.ReadingTimestamp);
+        Assert.Null(updated.ReadingStartedAtUtc);
         Assert.Equal((short)5, updated.Rating);
         Assert.Equal("Finished it", updated.Comments);
 

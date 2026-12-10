@@ -16,7 +16,7 @@ namespace Bibliotheca.Backend.Migrations
         // If you encounter a merge conflict in the line below, it means you need to
         // discard one of the migration branches and recreate its migrations on top of
         // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-        public override string LastMigrationId => "20261210142654_IsbnFailureTable";
+        public override string LastMigrationId => "20261210184033_ReadingStartedAt";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -694,6 +694,9 @@ namespace Bibliotheca.Backend.Migrations
 
                     b.Property<short?>("Rating")
                         .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ReadingStartedAtUtc")
+                        .HasColumnType("TEXT");
 
                     b.Property<string>("ReadingStatus")
                         .IsRequired()

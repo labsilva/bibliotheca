@@ -98,6 +98,7 @@ public sealed class BookImportWorker(
                         database.UsersBooks.Add(new UserBook
                         {
                             UserId = userId, BookId = stored.BookId, ReadingStatus = status,
+                            ReadingStartedAtUtc = status == BookReadingStatus.Reading ? DateTime.UtcNow : null,
                             ReadingTimestamp = status == BookReadingStatus.Read ? DateTime.Now : null
                         });
                     }

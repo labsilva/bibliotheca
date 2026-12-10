@@ -56,7 +56,8 @@ public class LibrariesController : Controller
         string? list,
         int? page,
         int? size,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? genreId = null, int? authorId = null)
     {
         if (BookPage.From(page, size) is not { } pagination)
             return BadRequest("Page must be non-negative and size must be between 1 and 100.");
@@ -71,6 +72,12 @@ public class LibrariesController : Controller
             "read" => query.Where(userBook => userBook.ReadingStatus == BookReadingStatus.Read),
             _ => query
         };
+
+        if (genreId is { } genre)
+            query = genre == 0 ? query.Where(row => !row.Book.Genres!.Any()) :
+                query.Where(row => row.Book.Genres!.Any(item => item.BookGenreId == genre));
+        if (authorId is { } author)
+            query = query.Where(row => row.Book.Authors!.Any(item => item.AuthorId == author));
 
         var total = await query.CountAsync(cancellationToken);
         var ordered = list == "read"

@@ -74,6 +74,7 @@ public sealed class StoreExternalEdition(BibliothecaDbContext database, StoreFet
             {
                 UserId = shelf.UserId, Book = book, ShelveId = shelf.ShelveId, Shelve = shelf,
                 ReadingStatus = initialReadingStatus ?? BookReadingStatus.Unread,
+                ReadingStartedAtUtc = initialReadingStatus == BookReadingStatus.Reading ? DateTime.UtcNow : null,
                 ReadingTimestamp = initialReadingStatus == BookReadingStatus.Read ? DateTime.Now : null
             });
         }

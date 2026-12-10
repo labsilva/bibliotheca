@@ -359,7 +359,10 @@ public class BooksController : Controller
         }
 
         var now = DateTime.Now;
-        ub.ReadingStatus = Enum.Parse<BookReadingStatus>(body.Status);
+        var status = Enum.Parse<BookReadingStatus>(body.Status);
+        if (status != ub.ReadingStatus)
+            ub.ReadingStartedAtUtc = status == BookReadingStatus.Reading ? DateTime.UtcNow : null;
+        ub.ReadingStatus = status;
         ub.ModifiedOn = now;
         ub.ReadingTimestamp = ub.ReadingStatus == BookReadingStatus.Read
             ? body.ReadingDate?.ToDateTime(TimeOnly.MinValue) ?? now
@@ -402,6 +405,7 @@ public class BooksController : Controller
                 continue;
 
             row.ReadingStatus = BookReadingStatus.Read;
+            row.ReadingStartedAtUtc = null;
             row.ReadingTimestamp = now;
             row.ModifiedOn = now;
         }

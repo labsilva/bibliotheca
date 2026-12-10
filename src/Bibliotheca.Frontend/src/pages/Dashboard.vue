@@ -5,19 +5,35 @@
     <p v-else-if="error" role="alert">An error occurred.</p>
     <template v-else-if="data">
       <section class="featured-book" aria-labelledby="featured-title">
-        <span v-if="featured" :key="featured.id" class="cover featured-cover" aria-hidden="true">
-          <font-awesome-icon icon="fa-solid fa-book" />
-          <img :src="cover(featured.id)" alt="" width="104" height="156" @error="hideCover" />
-        </span>
-        <div>
-          <h2 id="featured-title">{{ data.currentBook ? 'Reading now' : 'From your shelves' }}</h2>
-          <template v-if="featured">
-            <p class="book-title">{{ featured.title }}</p>
+        <header class="featured-header">
+          <h2 id="featured-title">{{ currentBooks.length ? 'Reading now' : 'From your shelves' }}</h2>
+          <div v-if="currentBooks.length > 1" class="reading-controls" role="group" aria-label="Reading books">
+            <button type="button" aria-label="Previous book" title="Previous book" @click="stepReading(-1)">
+              <font-awesome-icon :icon="faChevronLeft" aria-hidden="true" />
+            </button>
+            <span class="muted" aria-hidden="true">{{ readingIndex + 1 }} / {{ currentBooks.length }}</span>
+            <button type="button" aria-label="Next book" title="Next book" @click="stepReading(1)">
+              <font-awesome-icon :icon="faChevronRight" aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+        <div v-if="featured" class="featured-content">
+          <span :key="featured.id" class="cover featured-cover" aria-hidden="true">
+            <font-awesome-icon icon="fa-solid fa-book" />
+            <img :src="cover(featured.id)" alt="" width="104" height="156" @error="hideCover" />
+          </span>
+          <div>
+            <p class="book-title" :aria-live="currentBooks.length > 1 ? 'polite' : undefined">{{ featured.title }}</p>
             <p v-if="featured.author" class="muted">{{ featured.author }}</p>
+            <p v-if="featured.readingStartedAtUtc" class="muted">
+              Started <time :datetime="featured.readingStartedAtUtc" :title="formatDate(featured.readingStartedAtUtc)">
+                {{ readingAge(featured.readingStartedAtUtc) }}
+              </time>
+            </p>
             <RouterLink :to="bookLink(featured.id)" class="open-book">Open book</RouterLink>
-          </template>
-          <p v-else class="muted">No books currently in progress or waiting to be read.</p>
+          </div>
         </div>
+        <p v-else class="muted">No books currently in progress or waiting to be read.</p>
       </section>
 
       <aside v-if="data.unshelvedCount || data.activeImports || data.recentFailedImports" class="work" aria-label="Library tasks">
@@ -31,6 +47,46 @@
           <RouterLink :to="{ name: 'settings', hash: '#isbn-imports' }">Check imports</RouterLink>
         </div>
       </aside>
+
+      <section class="library-overview" aria-labelledby="library-title">
+        <header class="library-heading">
+          <h2 id="library-title">My library</h2>
+          <span class="muted">{{ format(libraryTotal) }} {{ libraryTotal === 1 ? 'book' : 'books' }}</span>
+        </header>
+        <dl class="library-stats">
+          <div v-for="stat in libraryStats" :key="stat.name" class="library-panel">
+            <dt class="muted">{{ stat.name }}</dt>
+            <dd>{{ format(stat.count) }}</dd>
+          </div>
+        </dl>
+        <div class="library-breakdown">
+          <section class="library-panel" aria-labelledby="genre-breakdown-title">
+            <h3 id="genre-breakdown-title"><font-awesome-icon :icon="faChartBar" aria-hidden="true" /> Books by genre</h3>
+            <ul v-if="genreRows.length" class="genre-breakdown">
+              <li v-for="genre in genreRows" :key="genre.id">
+                <div class="breakdown-row">
+                  <RouterLink :to="libraryLink('genreId', genre)">{{ genre.name }}</RouterLink>
+                  <strong>{{ format(genre.count) }}</strong>
+                </div>
+                <span class="genre-track" aria-hidden="true">
+                  <span :style="{ width: (100 * genre.count / genreMaximum) + '%' }"></span>
+                </span>
+              </li>
+            </ul>
+            <p v-else class="muted">No genre data yet.</p>
+          </section>
+          <section class="library-panel" aria-labelledby="top-authors-title">
+            <h3 id="top-authors-title"><font-awesome-icon :icon="faUsers" aria-hidden="true" /> Top authors</h3>
+            <ul v-if="data.topAuthors?.length" class="author-breakdown">
+              <li v-for="author in data.topAuthors" :key="author.id" class="breakdown-row">
+                <RouterLink :to="libraryLink('authorId', author)">{{ author.name }}</RouterLink>
+                <span class="muted"><strong>{{ format(author.count) }}</strong> {{ author.count === 1 ? 'book' : 'books' }}</span>
+              </li>
+            </ul>
+            <p v-else class="muted">No author data yet.</p>
+          </section>
+        </div>
+      </section>
 
       <div class="columns">
         <section class="section" aria-labelledby="unread-title">
@@ -94,16 +150,45 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { faChartBar, faChevronLeft, faChevronRight, faUsers } from '@fortawesome/free-solid-svg-icons'
 import SingleStatPanel from '@/components/charts/SingleStatPanel.vue'
 import { getDashboardData } from '@/composables/useDashboard.js'
 import { getApiBase } from '@/lib/getApiBase'
 
 const { data, loading, error } = getDashboardData()
-const featured = computed(() => data.value?.currentBook ?? data.value?.nextBooks?.[0])
+const currentBooks = computed(() => data.value?.currentBooks ??
+  (data.value?.currentBook ? [data.value.currentBook] : []))
+const readingIndex = ref(0)
+watch(data, () => { readingIndex.value = 0 })
+const featured = computed(() => currentBooks.value[readingIndex.value] ?? data.value?.nextBooks?.[0])
+
+function stepReading(direction) {
+  const count = currentBooks.value.length
+  readingIndex.value = (readingIndex.value + direction + count) % count
+}
+
+const libraryStats = computed(() => [
+  { name: 'Read', count: data.value?.readBooks?.count ?? 0 },
+  { name: 'Reading', count: data.value?.readingBooks?.count ?? currentBooks.value.length },
+  { name: 'Unread', count: data.value?.unreadBooks?.count ?? 0 },
+])
+const libraryTotal = computed(() => libraryStats.value.reduce((sum, stat) => sum + stat.count, 0))
+const genreRows = computed(() => [
+  ...(data.value?.genres ?? []),
+  ...(data.value?.unclassifiedBooks ? [{ id: 0, name: 'Unclassified', count: data.value.unclassifiedBooks }] : []),
+])
+const genreMaximum = computed(() => Math.max(1, ...genreRows.value.map(genre => genre.count)))
 const numberFormat = new Intl.NumberFormat('pt-PT', { useGrouping: 'always' })
 const format = value => numberFormat.format(value)
 const formatDate = value => new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(new Date(value))
+const relativeDate = new Intl.RelativeTimeFormat('en', { numeric: 'auto' })
+function readingAge(value) {
+  const utcDay = date => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate())
+  const days = Math.max(0, (utcDay(new Date()) - utcDay(new Date(value))) / 86400000)
+  return relativeDate.format(-days, 'day')
+}
+const libraryLink = (field, entry) => ({ name: 'user-library', query: { [field]: entry.id, label: entry.name } })
 const bookLink = id => ({ name: 'book', params: { id } })
 const cover = id => getApiBase() + '/api/books/' + id + '/cover'
 const hideCover = event => { event.currentTarget.hidden = true }
@@ -118,7 +203,48 @@ h1 { margin: 0 0 1.25rem; font-size: clamp(1.65rem, 4vw, 2rem); }
 h2 { margin: 0 0 .75rem; font-size: 1.15rem; }
 a { color: var(--brand-glow); }
 .muted, small { color: var(--sub, #aebbd0); }
-.featured-book { display: flex; align-items: center; gap: 1.25rem; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 1rem; }
+.featured-book { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 1rem; }
+.featured-header, .featured-content, .reading-controls, .library-heading, .breakdown-row {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+.featured-header, .library-heading, .breakdown-row { justify-content: space-between; }
+.featured-header { margin-bottom: .75rem; }
+.featured-header h2, .library-heading h2 { margin: 0; }
+.featured-content { gap: 1.25rem; }
+.reading-controls { gap: .4rem; flex: none; font-variant-numeric: tabular-nums; }
+.reading-controls button {
+  display: grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+}
+.reading-controls button:hover { border-color: var(--brand); }
+.library-overview { margin-top: 1.25rem; }
+.library-heading { margin-bottom: .75rem; }
+.library-stats, .library-breakdown { display: grid; gap: .65rem; }
+.library-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 .65rem; }
+.library-breakdown { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.library-panel { min-width: 0; padding: .8rem; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.library-stats .library-panel { display: flex; flex-direction: column-reverse; gap: .2rem; }
+.library-stats dd { margin: 0; font-size: 1.25rem; font-weight: 700; }
+.library-panel h3 { margin: 0 0 .75rem; font-size: 1rem; }
+.library-panel h3 svg { margin-inline-end: .3rem; color: var(--brand-glow); }
+.library-panel ul { margin: 0; }
+.breakdown-row { font-size: .9rem; }
+.breakdown-row > a:first-child { overflow-wrap: anywhere; }
+.breakdown-row > :last-child { flex: none; font-variant-numeric: tabular-nums; }
+.genre-breakdown li + li { margin-top: .5rem; }
+.genre-track, .genre-track > span { display: block; height: 5px; border-radius: 999px; }
+.genre-track { margin-top: .25rem; background: var(--line); }
+.genre-track > span { background: var(--brand); }
+.author-breakdown li { padding: .4rem 0; }
+.author-breakdown li + li { border-top: 1px solid var(--line); }
 .cover { position: relative; display: grid; place-items: center; flex: none; overflow: hidden; border-radius: 6px; background: var(--line); color: var(--sub); }
 .featured-cover { width: 104px; height: 156px; }
 .thumbnail-cover { width: 36px; height: 54px; }
@@ -146,7 +272,8 @@ ul, ol { margin: 0 0 .7rem; padding: 0; list-style: none; }
 .shelves { display: flex; flex-wrap: wrap; gap: .55rem 1rem; }
 @media (max-width: 768px) {
   .columns { grid-template-columns: minmax(0, 1fr); }
-  .featured-book { gap: .85rem; }
+  .featured-content { gap: .85rem; }
+  .library-breakdown { grid-template-columns: minmax(0, 1fr); }
   .featured-cover { width: 64px; height: 96px; }
 }
 </style>

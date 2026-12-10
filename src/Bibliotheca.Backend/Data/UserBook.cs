@@ -11,6 +11,7 @@ public class UserBook
     public virtual User User { get; set; }
     public virtual Book Book { get; set; }
     public BookReadingStatus ReadingStatus { get; set; }
+    public DateTime? ReadingStartedAtUtc { get; set; }
     public DateTime? ReadingTimestamp { get; set; }
     public short? Rating { get; set; }
     public string? Comments { get; set; }

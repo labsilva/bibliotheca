@@ -5,7 +5,7 @@ import { catalogueAccount } from '@/auth/catalogueAccount.js'
 
 // Each invocation owns its request and cursor; changing context cancels obsolete pages.
 export function usePagedBooks(endpoint, {
-  list, page = 0, size = 12, enabled = true, selectPage = data => data, onContextChange,
+  list, page = 0, size = 12, enabled = true, filters, selectPage = data => data, onContextChange,
 } = {}) {
   const books = ref([])
   const total = ref(0)
@@ -34,7 +34,7 @@ export function usePagedBooks(endpoint, {
     else { loading.value = true; error.value = null; moreError.value = null }
     try {
       const { data } = await api.get(path, { signal: request.signal,
-        params: { list: toValue(list), page: currentPage, size: pageSize } })
+        params: { list: toValue(list), page: currentPage, size: pageSize, ...toValue(filters) } })
       if (!isCurrent()) return
       const result = selectPage(data, append)
       const records = Array.isArray(result) ? result : (result?.items || [])
@@ -75,7 +75,7 @@ export function usePagedBooks(endpoint, {
 
   watch(
     [() => toValue(endpoint), () => toValue(list), () => toValue(page),
-      () => toValue(size), () => toValue(enabled), catalogueAccount],
+      () => toValue(size), () => toValue(enabled), () => toValue(filters), catalogueAccount],
     (_, __, onCleanup) => {
       books.value = []
       total.value = 0

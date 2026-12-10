@@ -50,6 +50,12 @@ public sealed class NativeBrowserExtractionTests
             var wookSession = input.Cookies["wook-session"] == "fixture";
             switch ((input.Host.Host, input.Path.Value))
             {
+                case ("www.bertrand.pt", "/challenge"):
+                    context.Response.StatusCode = 403;
+                    context.Response.Headers["cf-mitigated"] = "challenge";
+                    context.Response.ContentType = "text/html";
+                    await context.Response.WriteAsync("<script src='/challenge-script'></script>", context.RequestAborted);
+                    break;
                 case ("www.bertrand.pt", "/pesquisa/" + isbn):
                     context.Response.Headers.SetCookie = "bertrand-session=fixture; Domain=bertrand.pt; Path=/; Secure; HttpOnly";
                     context.Response.Redirect("/livro/fixture/12");
@@ -208,6 +214,14 @@ public sealed class NativeBrowserExtractionTests
                     runtime.RunAsync(blocked, "metadata", isbn, token))).Message);
             }
             Assert.DoesNotContain(requests, entry => entry.Path == "/forbidden-document");
+
+            var challenged = definition with { Script = $$"""
+                async function extract(host) { await host.goto("{{origin}}/challenge"); return null; }
+                """ };
+            var challengeError = await Assert.ThrowsAsync<InvalidDataException>(() =>
+                runtime.RunAsync(challenged, "metadata", isbn, token));
+            Assert.Equal("upstream_challenge", ExtractorFailureReason.Classify(challengeError));
+            Assert.DoesNotContain(requests, entry => entry.Path == "/challenge-script");
 
             var slow = definition with { Script = $$"""
                 async function extract(host) { await host.goto("{{origin}}/slow"); return null; }

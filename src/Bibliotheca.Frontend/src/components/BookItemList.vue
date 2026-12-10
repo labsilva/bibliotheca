@@ -1,5 +1,7 @@
 <template>
   <CatalogueList search-field="title">
+    <template v-if="$slots.back" #back="slotProps"><slot name="back" v-bind="slotProps" /></template>
+    <template #footer><slot name="footer" /></template>
     <template #actions="slotProps"><slot name="actions" v-bind="slotProps" /></template>
     <template #prelist="slotProps"><slot name="prelist" v-bind="slotProps" /></template>
     <template #row="{ item: s }">

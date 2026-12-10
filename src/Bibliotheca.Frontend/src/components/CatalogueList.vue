@@ -3,7 +3,9 @@
     <header class="topbar">
       <h1>{{ header }}</h1>
       <div class="topbar-actions">
-        <button class="ghost" @click="$router.push(backTo)">← Go back</button>
+        <slot name="back" :to="backTo">
+          <button class="ghost" @click="$router.push(backTo)">← Go back</button>
+        </slot>
         <slot name="actions" :isLoading="loading" />
       </div>
     </header>
@@ -25,6 +27,7 @@
       </div>
     </div>
     <div class="divider"></div>
+    <slot name="footer" />
   </main>
 </template>
 

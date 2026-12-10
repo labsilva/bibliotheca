@@ -387,8 +387,8 @@ test('offline settings survive a reload, stay with their account and sync when b
 
 test('a rejected ISBN import can be retried successfully', async ({ page }) => {
   await page.goto('/dashboard')
-  const open = page.getByTitle('Add', { exact: true }).filter({ visible: true })
-  const isbn = page.getByRole('textbox')
+  const open = page.getByRole('button', { name: 'Add book', exact: true })
+  const isbn = page.getByRole('dialog', { name: 'Add book' }).getByLabel('ISBN', { exact: true })
   const value = '9780140328721'
   await open.click()
   await isbn.fill(value)
@@ -444,7 +444,7 @@ test('a live barcode scan fills the ISBN field and closes the scanner on mobile'
   await page.setViewportSize({ width: 390, height: 844 })
   await installTestCamera(page)
   await page.goto('/dashboard')
-  await page.getByTitle('Add', { exact: true }).filter({ visible: true }).click()
+  await page.getByRole('button', { name: 'Add book', exact: true }).click()
   await page.getByRole('button', { name: 'Scan barcode' }).click()
   const scanner = page.getByRole('dialog', { name: 'Scan barcode' })
   await expect(scanner.getByText('Align the book’s ISBN barcode inside the guide.')).toBeVisible()

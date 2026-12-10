@@ -99,6 +99,8 @@ services:
     <<: *runtime
     user: pwuser
     command: [browser-control]
+    environment:
+      PLAYWRIGHT_NETWORK_DEBUG: ${PLAYWRIGHT_NETWORK_DEBUG:-0}
     networks: [browser-control, browser]
     sysctls:
       net.ipv4.ip_forward: "0"
@@ -115,6 +117,8 @@ services:
     <<: *runtime
     user: pwuser
     command: [browser-egress]
+    environment:
+      PLAYWRIGHT_NETWORK_DEBUG: ${PLAYWRIGHT_NETWORK_DEBUG:-0}
     networks: [browser, egress]
     sysctls:
       net.ipv4.ip_forward: "0"

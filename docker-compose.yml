@@ -63,6 +63,8 @@ services:
   browser-control:
     image: ${BIBLIOTHECA_PLAYWRIGHT_IMAGE:-bibliotheca-playwright:1.65.1}
     command: [node, control.mjs]
+    environment:
+      PLAYWRIGHT_NETWORK_DEBUG: ${PLAYWRIGHT_NETWORK_DEBUG:-0}
     user: pwuser
     read_only: true
     cap_drop: [ALL]
@@ -79,6 +81,8 @@ services:
   browser-egress:
     image: ${BIBLIOTHECA_PLAYWRIGHT_IMAGE:-bibliotheca-playwright:1.65.1}
     command: [node, egress.mjs]
+    environment:
+      PLAYWRIGHT_NETWORK_DEBUG: ${PLAYWRIGHT_NETWORK_DEBUG:-0}
     user: pwuser
     read_only: true
     cap_drop: [ALL]

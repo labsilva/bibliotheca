@@ -70,13 +70,17 @@ test('does not connect after a pending DNS lookup outlives its client', async ()
   let finish
   let started
   const resolving = new Promise(resolve => { started = resolve })
-  const proxy = await startEgress('127.0.0.1', { port: 0, timeout: 100, maxConnections: 1,
+  const logs = []
+  const proxy = await startEgress('127.0.0.1', { port: 0, timeout: 100, maxConnections: 1, log: message => logs.push(JSON.parse(message)),
     resolve: () => { started(); return new Promise(resolve => { finish = resolve }) },
     connect: () => assert.fail('Expired CONNECT must not open an upstream socket') })
   const client = await tunnel(proxy)
   try {
     await resolving
     await once(client, 'close')
+    const diagnostic = logs.find(entry => entry.event === 'proxy_connect_timeout')
+    assert.equal(diagnostic?.stage, 'dns')
+    assert.equal(diagnostic?.timeoutMs, 100)
     const excess = await tunnel(proxy)
     try {
       assert.match(String((await once(excess, 'data'))[0]), /^HTTP\/1.1 503 /,

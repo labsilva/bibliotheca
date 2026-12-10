@@ -318,6 +318,21 @@ The backend logs retain the completion events according to the existing log
 rotation configuration.
 
 
+The Compose browser services emit JSON logs for readiness, unexpected Chromium
+exits, control relay failures and outbound proxy failures. Follow the logs
+with timestamps while retrying an extraction:
+
+```sh
+docker compose -f docker-compose.app.yml logs -f --timestamps browser-control playwright browser-egress
+```
+
+`relay_idle_timeout` reports that the API-to-browser connection had no traffic.
+`proxy_connect_timeout` identifies where the outbound connection stalled
+(`dns` or `tcp`). Set `PLAYWRIGHT_NETWORK_DEBUG=1` in the Compose environment
+and recreate the browser control and egress services to also log successful
+connections and normal relay disconnects. The logs omit URLs, ISBNs, request
+headers and credentials.
+
 In Development, set `Playwright__CaptureScreenshotsOnFailure=true` to save a
 PNG of the current browser viewport when an extraction throws. The default
 directory is `data/playwright-diagnostics` under the backend content root.

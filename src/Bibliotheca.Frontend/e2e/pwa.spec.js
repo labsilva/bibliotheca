@@ -594,24 +594,37 @@ test('moves a filtered shelf selection in bulk and can undo on mobile', async ({
 
 test('reviews and retries failed ISBNs across multiple import batches on mobile', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async value => { window.copiedIsbn = value } },
+    })
+  })
   const createdAtUtc = '2026-12-08T19:00:00Z'
   const failures = [
     { batchId: 'batch-1', shelfName: 'Ficção', isbn: '9789727594290' },
     { batchId: 'batch-2', shelfName: 'História', isbn: '9789897731068' },
     { batchId: 'batch-3', shelfName: 'Livros', isbn: '9789896600495' },
-  ].map((row, index) => ({ ...row, importId: 'import-' + index, position: 0, createdAtUtc,
-    reason: 'No metadata found\nGoodreads: Request timed out', batchFailureCount: 1 }))
+    { batchId: 'batch-4', shelfName: 'Livros', isbn: '9780140328721' },
+  ].map((row, index) => ({ ...row, importId: 'import-' + index, position: 0, lastAttemptAtUtc: createdAtUtc,
+    reason: 'No metadata found\nGoodreads: Request timed out', failureCount: index + 1 }))
   const queued = new Set()
+  const discarded = new Set()
   await page.route('**/api/imports', route => route.fulfill({ json: failures.map(row => ({
     id: row.batchId, createdAtUtc, total: 1, succeeded: 0, failed: 1, pending: 0,
     isbnFailureCount: 1, status: 'completedWithErrors',
   })) }))
-  await page.route('**/api/imports/isbn-failures?**', route => {
+  await page.route('**/api/imports/isbn-failures/table?**', route => {
     const params = new URL(route.request().url()).searchParams
     const resolved = params.get('resolved') === 'true'
     const items = failures.filter(row => (!params.has('batchId') || row.batchId === params.get('batchId')) &&
-      queued.has(row.batchId) === resolved)
+      queued.has(row.batchId) === resolved && !discarded.has(row.isbn))
     return route.fulfill({ json: { items, total: items.length, batchCount: items.length, page: 0 } })
+  })
+  await page.route('**/api/imports/isbn-failures/discard', route => {
+    const { isbn, importId, position } = route.request().postDataJSON()
+    expect({ isbn, importId, position }).toEqual({ isbn: failures[2].isbn, importId: failures[2].importId, position: 0 })
+    discarded.add(isbn)
+    return route.fulfill({ status: 204 })
   })
   await page.route('**/api/imports/*/retry', route => {
     const row = failures.find(item => route.request().url().endsWith(item.batchId + '/retry'))
@@ -622,18 +635,29 @@ test('reviews and retries failed ISBNs across multiple import batches on mobile'
 
   await page.goto('/settings?section=imports')
   await page.getByRole('button', { name: '1 ISBN failure' }).first().click()
-  await expect(page.getByText('Across 1 import batch')).toBeVisible()
+  await expect(page.getByText('1 ISBN to resolve')).toBeVisible()
   await page.getByRole('button', { name: 'Show all batches' }).click()
-  await expect(page.getByText('Across 3 import batches')).toBeVisible()
+  await expect(page.getByText('4 ISBNs to resolve')).toBeVisible()
+  const table = page.getByRole('table', { name: 'Failed ISBNs' })
+  await expect(table.locator('tbody tr')).toHaveCount(4)
+  await expect(table.locator('time').first()).toHaveAttribute('datetime', createdAtUtc)
+  await expect(table.locator('.count-cell')).toHaveText(['1', '2', '3', '4'])
+  await page.getByRole('button', { name: 'Copy ISBN ' + failures[0].isbn }).click()
+  await expect(page.getByText('ISBN copied.')).toBeVisible()
+  expect(await page.evaluate(() => window.copiedIsbn)).toBe(failures[0].isbn)
   await page.getByText('Extractor details').first().click()
   await expect(page.getByText('Goodreads: Request timed out').first()).toBeVisible()
   await page.getByRole('checkbox', { name: 'Select ISBN ' + failures[0].isbn }).check()
   await page.getByRole('checkbox', { name: 'Select ISBN ' + failures[1].isbn }).check()
   await page.getByRole('button', { name: 'Retry 2 selected' }).click()
+  await expect(page.getByText('2 ISBNs to resolve')).toBeVisible()
+  await page.getByRole('button', { name: 'Retry ISBN ' + failures[3].isbn }).click()
   await expect(page.getByText('1 ISBN to resolve')).toBeVisible()
+  await page.getByRole('button', { name: 'Discard ISBN ' + failures[2].isbn }).click()
+  await expect(page.getByText('No ISBNs to resolve.')).toBeVisible()
   await page.getByRole('button', { name: 'Resolved', exact: true }).click()
-  await expect(page.getByText('2 ISBNs resolved')).toBeVisible()
-  await expect(page.getByText('História', { exact: true })).toBeVisible()
+  await expect(page.getByText('3 ISBNs resolved')).toBeVisible()
+  await expect(table.getByText(failures[1].isbn, { exact: true })).toBeVisible()
 })
 
 test('assigns unshelved books in bulk and undoes the assignment', async ({ page }) => {

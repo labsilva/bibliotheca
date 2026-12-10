@@ -16,7 +16,7 @@ namespace Bibliotheca.Backend.Migrations
         // If you encounter a merge conflict in the line below, it means you need to
         // discard one of the migration branches and recreate its migrations on top of
         // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-        public override string LastMigrationId => "20261209223852_InitialReadingStatus";
+        public override string LastMigrationId => "20261210142654_IsbnFailureTable";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -390,6 +390,10 @@ namespace Bibliotheca.Backend.Migrations
                     b.Property<int?>("InitialReadingStatus")
                         .HasColumnType("INTEGER");
 
+                    b.PrimitiveCollection<string>("IsbnAttemptedAtUtc")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
                     b.PrimitiveCollection<string>("IsbnFailurePositions")
                         .IsRequired()
                         .HasColumnType("TEXT");
@@ -554,6 +558,25 @@ namespace Bibliotheca.Backend.Migrations
                     b.HasKey("CollectionId");
 
                     b.ToTable("Collections");
+                });
+
+            modelBuilder.Entity("Bibliotheca.Backend.Data.ImportFailureDismissal", b =>
+                {
+                    b.Property<string>("Owner")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Isbn")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("ImportId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Owner", "Isbn");
+
+                    b.ToTable("ImportFailureDismissals");
                 });
 
             modelBuilder.Entity("Bibliotheca.Backend.Data.ImportRetryLink", b =>

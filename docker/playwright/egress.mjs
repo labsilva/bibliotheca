@@ -51,6 +51,7 @@ export function startEgress(host = '127.0.0.1', {
     let upstream
     let stage = 'request'
     let hostname
+    let targetOrigin
     const started = Date.now()
     const details = () => ({ stage, hostname, elapsedMs: Date.now() - started })
     client.on('error', () => upstream?.destroy())
@@ -69,6 +70,7 @@ export function startEgress(host = '127.0.0.1', {
     try {
       const target = new URL(`https://${request.url}`)
       if (target.username || target.password || target.pathname !== '/' || target.search || target.hash) throw new Error('Invalid target')
+      targetOrigin = target.origin
       if (scoped && !request.headers['proxy-authorization']) {
         clearTimeout(pending)
         client.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="extractor"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
@@ -105,7 +107,7 @@ export function startEgress(host = '127.0.0.1', {
     } catch (error) {
       clearTimeout(pending)
       if (!client.destroyed)
-        report('proxy_connect_rejected', { ...details(), code: error.code ?? 'POLICY_REJECTED' })
+        report('proxy_connect_rejected', { ...details(), targetOrigin, code: error.code ?? 'POLICY_REJECTED' })
       client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
     }
   })

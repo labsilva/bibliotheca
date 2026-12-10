@@ -18,7 +18,7 @@ internal static class ChromiumNetworkPolicy
     public static async Task AttachAsync(IBrowserContext context, IPage page,
         Func<Uri, bool, bool> allowsRequest, Func<Uri, Uri, bool, bool> allowsRedirect, Func<Uri, int> byteLimit,
         Func<CancellationToken, ValueTask<IDisposable>> requestGate,
-        Action<Exception> fail, Action<Exception, bool> blocked, CancellationToken token)
+        Action<Exception> fail, Action<Exception, bool, Uri> blocked, CancellationToken token)
     {
         var cdp = await context.NewCDPSessionAsync(page);
         var tree = await cdp.SendAsync("Page.getFrameTree");
@@ -91,7 +91,7 @@ internal static class ChromiumNetworkPolicy
                 }
                 if (!allowsRedirect(url, next, document))
                 {
-                    await AbortAsync(new InvalidDataException(ExtractorFailureReason.RedirectBlocked));
+                    await AbortAsync(new InvalidDataException(ExtractorFailureReason.RedirectBlocked), next);
                     return;
                 }
                 if (!target.AcceptRedirect(data, MaximumRedirects))
@@ -113,9 +113,9 @@ internal static class ChromiumNetworkPolicy
                 .Where(field => string.Equals(field.GetProperty("name").GetString(), name, StringComparison.OrdinalIgnoreCase))
                 .Select(field => field.GetProperty("value").GetString()!);
 
-            async Task AbortAsync(Exception error)
+            async Task AbortAsync(Exception error, Uri? destination = null)
             {
-                blocked(error, mainDocument);
+                blocked(error, mainDocument, destination ?? url);
                 target.ReleaseRequest(data);
                 args["errorReason"] = "BlockedByClient";
                 await target.SendAsync("Fetch.failRequest", args);

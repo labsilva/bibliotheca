@@ -330,8 +330,11 @@ docker compose -f docker-compose.app.yml logs -f --timestamps browser-control pl
 `proxy_connect_timeout` identifies where the outbound connection stalled
 (`dns` or `tcp`). Set `PLAYWRIGHT_NETWORK_DEBUG=1` in the Compose environment
 and recreate the browser control and egress services to also log successful
-connections and normal relay disconnects. The logs omit URLs, ISBNs, request
-headers and credentials.
+connections and normal relay disconnects. A refused HTTPS tunnel reports
+`targetOrigin` with its host and any non-default port. Chromium policy
+rejections include the destination origin and path at Debug level for
+`Bibliotheca.Backend.Extractors.ExtractorRuntime`. Destination diagnostics
+omit query strings, fragments, request headers and credentials.
 
 In Development, set `Playwright__CaptureScreenshotsOnFailure=true` to save a
 PNG of the current browser viewport when an extraction throws. The default

@@ -122,8 +122,9 @@ previous configuration, set `Extractors__Providers__bertrand__Enabled=false` and
 
 ## Biblio.pt
 
-The bundled `biblio` package looks up metadata and covers by ISBN-13.
-It also follows verified author credits from matching listings to biographies
+The bundled `biblio` package submits the ISBN-13 through the Biblio.pt homepage
+search form and verifies the returned edition before extracting metadata or a
+cover. It also follows verified author credits from matching listings to biographies
 when available. It requires no credentials. Cover images may be stock photos.
 If you restrict resource origins, allow `https://d3525k1ryd2155.cloudfront.net`
 in addition to `https://biblio.pt`.

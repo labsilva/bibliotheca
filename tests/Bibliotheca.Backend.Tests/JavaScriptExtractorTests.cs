@@ -277,6 +277,8 @@ public class JavaScriptExtractorTests
         var listingIsbn = Isbn;
         var editionIsbn = Isbn;
         var profileRequests = 0;
+        var showResults = false;
+        var navigations = new System.Collections.Concurrent.ConcurrentQueue<string>();
         var runtime = new ExtractorRuntime(Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions()),
             new FixtureClientFactory(request =>
             {
@@ -286,8 +288,17 @@ public class JavaScriptExtractorTests
                         Content = new ByteArrayContent(coverBytes) { Headers = { ContentType = new("image/png") } }
                     };
 
+                navigations.Enqueue(request.RequestUri.PathAndQuery);
                 return request.RequestUri.AbsolutePath switch
                 {
+                    "/" => Html("""
+                        <form id="hdr-search" action="/bgsearch.php">
+                          <input type="search" id="top-search" name="searchstring" required>
+                        </form>
+                        """),
+                    "/bgsearch.php" when request.RequestUri.Query == "?searchstring=" + Isbn => showResults
+                        ? Html($"""<main id="page-content"><a href="/{Isbn}">Edition</a></main>""")
+                        : new(HttpStatusCode.Redirect) { Headers = { Location = new Uri(origin + "/" + Isbn) } },
                     "/" + Isbn => Html(Edition(editionIsbn, "Jane Doe") + $$"""
                         <div id="page-content"><a href="{{listing}}">Listing</a></div>
                         <section id="biblio-summary"><div>Synopsis.</div></section>
@@ -317,10 +328,14 @@ public class JavaScriptExtractorTests
         Assert.Equal("Synopsis.", book.Metadata[FetchedBook.FetchedBookMetadataSynopsis]);
         Assert.Equal("368", book.Metadata[FetchedBook.FetchedBookMetadataTotalPages]);
 
+        Assert.Equal(["/", "/bgsearch.php?searchstring=" + Isbn, "/" + Isbn], navigations.ToArray());
+        navigations.Clear();
+        showResults = true;
         var cover = await fetcher.FetchCoverAsync(Isbn, default);
         Assert.True(cover.Success);
         Assert.Equal(image, cover.Url);
         Assert.Equal(coverBytes, cover.Image);
+        Assert.Equal(["/", "/bgsearch.php?searchstring=" + Isbn, "/" + Isbn], navigations.ToArray());
 
         var biography = await lookup.FindAsync("Jane Doe", editions, default);
         Assert.Equal("A biography.", biography?.Biography);

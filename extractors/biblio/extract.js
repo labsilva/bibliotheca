@@ -1,4 +1,5 @@
 const origin = "https://biblio.pt";
+const searchField = "#hdr-search #top-search";
 const details = "#isbn-details li";
 const profileLink = "#isbn-details a.urlfact-creator[href*='/autores/']";
 const profilePath = /^(?:https:\/\/biblio\.pt)?(\/autores\/[^/?#]+\/([0-9]+)\/?$)/;
@@ -24,11 +25,39 @@ async function noMatch(host, reason) {
 }
 
 async function readDetails(host, isbn) {
-    if (!await host.waitForSelector("#isbn-details", 2500)) return null;
     const fields = new Map(await host.rows(details, [[".term", null], [".def", null]]));
     const identifiers = (fields.get("ISBN") ?? "").split(/\s*\/\s*/);
     if (!identifiers.some(value => value.replace(/[\s-]/g, "") === isbn)) return null;
     return fields;
+}
+
+async function findEdition(host, isbn) {
+    if (!await host.goto(origin + "/", "homepage") || !await host.waitForSelector(searchField, 2500)) {
+        return { reason: "page_unavailable" };
+    }
+    await host.fill(searchField, isbn);
+    const searchUrl = await host.submit(searchField, "isbn-search");
+    if (!searchUrl) return { reason: "page_unavailable" };
+
+    const fields = await readDetails(host, isbn);
+    if (fields) return { url: searchUrl, fields };
+
+    const isbnPath = "/" + isbn;
+    const links = await host.attribute(
+        `#page-content a:is([href$='${isbnPath}'], [href$='${isbnPath}/'], [href*='/livro/'])`, "href");
+    const paths = links.map(link => {
+        if ([isbnPath, isbnPath + "/", origin + isbnPath, origin + isbnPath + "/"].includes(link)) return isbnPath;
+        return listingPath.exec(link)?.[1];
+    }).filter(Boolean);
+
+    const candidates = [...new Set(paths.includes(isbnPath) ? [isbnPath, ...paths] : paths)];
+    for (const path of candidates.slice(0, 3)) {
+        const url = await host.goto(origin + path, "edition");
+        if (!url) continue;
+        const edition = await readDetails(host, isbn);
+        if (edition) return { url, fields: edition };
+    }
+    return { reason: "edition_not_verified" };
 }
 
 function publicationDate(value) {
@@ -68,8 +97,8 @@ async function biography(host, input) {
     const candidates = new Map();
     for (const [editionIndex, { isbn }] of input.editions.entries()) {
         if (!isbn) continue;
-        const isbnUrl = await host.goto(origin + "/" + isbn);
-        if (!isbnUrl || !await readDetails(host, isbn)) continue;
+        const { url: isbnUrl } = await findEdition(host, isbn);
+        if (!isbnUrl) continue;
         for (const [id, evidence] of await creditCandidates(host, isbn, input.name, isbnUrl)) {
             candidates.set(id, { ...evidence, editionIndex, isbn });
         }
@@ -94,9 +123,8 @@ async function biography(host, input) {
 async function extract(host, operation, input) {
     if (operation === "authorBiography") return biography(host, input);
 
-    if (!await host.goto(origin + "/" + input)) return noMatch(host, "page_unavailable");
-    const fields = await readDetails(host, input);
-    if (!fields) return noMatch(host, "edition_not_verified");
+    const { fields, reason } = await findEdition(host, input);
+    if (!fields) return noMatch(host, reason);
 
     const title = clean(fields.get("Título"));
     if (!title) return noMatch(host, "title_missing");

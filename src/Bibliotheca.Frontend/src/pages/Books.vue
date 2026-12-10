@@ -22,11 +22,12 @@
         </span>
       </RouterLink>
     </div>
-    <div class="metrics" aria-label="Book counts">
-      <span>Shared catalogue: {{ totalRecent ?? '—' }}</span>
-      <span>My reading: {{ totalReading ?? '—' }}</span>
-      <span>My read: {{ totalRead ?? '—' }}</span>
-    </div>
+    <dl class="metrics" aria-label="Book counts">
+      <div v-for="{ label, total, icon } in metrics" :key="label" class="metric">
+        <dt><font-awesome-icon :icon="icon" aria-hidden="true" /> {{ label }}</dt>
+        <dd>{{ total ?? '—' }}</dd>
+      </div>
+    </dl>
   </header>
   <BookListView v-if="store.loaded && store.library.booksView === 'list'" />
   <template v-else>
@@ -42,8 +43,8 @@
 </template>
 
 <script setup>
-import { onMounted } from 'vue'
-import { faLayerGroup, faListUl, faTableColumns } from '@fortawesome/free-solid-svg-icons'
+import { computed, onMounted } from 'vue'
+import { faBook, faBookOpen, faCircleCheck, faLayerGroup, faListUl, faTableColumns } from '@fortawesome/free-solid-svg-icons'
 import { useSettingsStore } from '@/stores/settingsStore.js'
 import BookListView from '@/components/BookListView.vue'
 import BookCarousel from '@/components/BookCarousel.vue'
@@ -67,6 +68,11 @@ const { books: unshelved, total: totalUnshelved, loading: loadingUnshelved, erro
 function onMenu(book){
   // Placeholder para menu de contexto
 }
+const metrics = computed(() => [
+  { label: 'Shared catalogue', total: totalRecent.value, icon: faBook },
+  { label: 'My reading', total: totalReading.value, icon: faBookOpen },
+  { label: 'My read', total: totalRead.value, icon: faCircleCheck },
+])
 </script>
 
 <style scoped>
@@ -78,9 +84,37 @@ function onMenu(book){
   margin-bottom: 16px;
 }
 .catalogue-heading h1 { margin: 0; }
-.header-actions, .view-switch, .metrics { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.header-actions, .view-switch { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .header-actions { justify-content: flex-end; }
-.metrics { grid-column: 1 / -1; gap: 12px; }
+.metrics {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+.metric {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .5rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  font-size: .875rem;
+}
+.metric dt { color: var(--sub); }
+.metric dt svg { margin-inline-end: .3rem; color: var(--brand-glow); }
+.metric dd {
+  margin: 0;
+  padding: .15rem .5rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--brand) 13%, var(--panel));
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
 .header-actions button, .organise-action {
   display: inline-flex;
   align-items: center;

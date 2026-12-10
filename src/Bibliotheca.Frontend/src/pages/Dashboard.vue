@@ -4,7 +4,9 @@
     <p v-if="loading" role="status">Loading...</p>
     <p v-else-if="error" role="alert">An error occurred.</p>
     <template v-else-if="data">
-      <section class="featured-book" aria-labelledby="featured-title">
+      <section class="featured-book" :class="{ 'featured-book--swipe': currentBooks.length > 1 }"
+               aria-labelledby="featured-title" @touchstart.passive="startReadingSwipe"
+               @touchend="finishReadingSwipe" @touchcancel="readingSwipe = null">
         <header class="featured-header">
           <h2 id="featured-title">{{ currentBooks.length ? 'Reading now' : 'From your shelves' }}</h2>
           <div v-if="currentBooks.length > 1" class="reading-controls" role="group" aria-label="Reading books">
@@ -170,6 +172,27 @@ function stepReading(direction) {
   readingIndex.value = (readingIndex.value + direction + count) % count
 }
 
+let readingSwipe = null
+
+function startReadingSwipe(event) {
+  readingSwipe = currentBooks.value.length > 1 && event.touches.length === 1 ? event.touches[0] : null
+}
+
+function finishReadingSwipe(event) {
+  const start = readingSwipe
+  readingSwipe = null
+  if (!start || event.touches.length || currentBooks.value.length < 2) return
+  const end = Array.from(event.changedTouches).find(touch => touch.identifier === start.identifier)
+  if (!end) return
+
+  const horizontal = end.clientX - start.clientX
+  const vertical = end.clientY - start.clientY
+  if (Math.abs(horizontal) < 45 || Math.abs(horizontal) <= Math.abs(vertical) * 1.5) return
+
+  event.preventDefault()
+  stepReading(horizontal < 0 ? 1 : -1)
+}
+
 const libraryStats = computed(() => [
   { name: 'Read', count: data.value?.readBooks?.count ?? 0 },
   { name: 'Reading', count: data.value?.readingBooks?.count ?? currentBooks.value.length },
@@ -206,6 +229,7 @@ h2 { margin: 0 0 .75rem; font-size: 1.15rem; }
 a { color: var(--brand-glow); }
 .muted, small { color: var(--sub, #aebbd0); }
 .featured-book { border: 1px solid var(--line); border-radius: 14px; background: var(--panel); padding: 1rem; }
+.featured-book--swipe { touch-action: pan-y pinch-zoom; }
 .featured-header, .featured-content, .reading-controls, .library-heading, .breakdown-row {
   display: flex;
   align-items: center;

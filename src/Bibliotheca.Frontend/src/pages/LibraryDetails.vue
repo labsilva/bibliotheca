@@ -43,13 +43,15 @@ import { useShelves, fetchBooks } from '@/composables/useLibraries.js'
 const store = useSettingsStore()
 const route = useRoute()
 const filters = computed(() => {
-  const { genreId, authorId } = route.query
+  const { genreId, authorId } = route?.query ?? {}
   if (typeof genreId === 'string' && /^\d+$/.test(genreId)) return { genreId }
   if (typeof authorId === 'string' && /^[1-9]\d*$/.test(authorId)) return { authorId }
   return null
 })
-const filterTitle = computed(() => typeof route.query.label === 'string' && route.query.label
-  ? route.query.label : 'Matching books')
+const filterTitle = computed(() => {
+  const label = route?.query.label
+  return typeof label === 'string' && label ? label : 'Matching books'
+})
 const {
   books: filtered, loading: loadingFiltered, error: errFiltered, refetch: retryFiltered,
   loadMore: moreFiltered, hasMore: hasFiltered, loadingMore: loadingMoreFiltered, moreError: moreErrorFiltered,

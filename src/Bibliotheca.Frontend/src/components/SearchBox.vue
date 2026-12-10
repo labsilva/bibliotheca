@@ -46,13 +46,6 @@
         </li>
       </ul>
 
-      <ul v-if="bookResults.length" class="wishlist-results" aria-label="Wishlist actions for matching books">
-        <li v-for="book in bookResults" :key="book.id">
-          <span>{{ book.title }}</span>
-          <WishlistToggle :wishlist="wishlist" :book-id="Number(book.id)" :isbn="book.isbn ?? undefined" />
-        </li>
-      </ul>
-
       <div v-if="error" class="error" role="status">Erro a pesquisar</div>
       <div v-else-if="!results.length && !loading" class="empty" role="status">Sem resultados</div>
     </div>
@@ -60,13 +53,11 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onBeforeUnmount, useId, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount, useId, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
 import { faBook, faChevronRight, faFolder, faLayerGroup, faListOl } from '@fortawesome/free-solid-svg-icons'
 import AuthorThumbnail from '@/components/AuthorThumbnail.vue'
 import { useSearch } from '@/composables/useSearch'
-import WishlistToggle from '@/components/WishlistToggle.vue'
-import { useWishlist } from '@/composables/useWishlist.js'
 
 const resultIcons = { Book: faBook, Collection: faFolder, Series: faListOl, Shelve: faLayerGroup }
 const router = useRouter()
@@ -74,8 +65,6 @@ const {
   q, results, loading, error, open, activeIndex, close, move, reset
 } = useSearch()
 
-const wishlist = useWishlist()
-const bookResults = computed(() => results.value.filter(item => item.area === 'Book'))
 
 const wrapRef = ref(null)
 const listId = useId()
@@ -196,7 +185,7 @@ function toPillClass(area) {
   position: absolute;
   top: calc(100% + .45rem);
   left: 0;
-  width: min(100%, 38rem);
+  width: 100%;
   box-sizing: border-box;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -291,13 +280,16 @@ function toPillClass(area) {
 }
 
 @media (max-width: 768px) {
-  .search-wrap { position: static; }
-  .search-panel { width: 100%; }
   .search-input input { padding-left: 29px; padding-right: 21px; font-size: 16px; }
   .search-input .icon { left: 8px; width: 15px; height: 15px; }
   .spinner { right: 5px; width: 11px; height: 11px; }
-  .row { gap: .45rem; }
+  .row { grid-template-columns: 32px minmax(0, 1fr); gap: .2rem .35rem; padding-inline: .35rem; }
+  .author-thumb, .result-thumb { grid-row: span 2; }
+  .author-thumb { --author-thumbnail-size: 32px; }
+  .result-thumb { width: 32px; }
+  .result-thumb--cover { height: 45px; }
+  .result-title { font-size: .875rem; line-height: 1.3; }
+  .result-type { grid-column: 2; }
+  .result-arrow { display: none; }
 }
-.wishlist-results { list-style: none; margin: 0; padding: 6px 12px; border-top: 1px solid var(--line); }
-.wishlist-results li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 </style>

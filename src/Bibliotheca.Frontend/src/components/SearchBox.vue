@@ -7,7 +7,7 @@
         type="text"
         role="combobox"
         aria-label="Search catalogue"
-        placeholder="Title, ISBN, author, series, collection or shelf…"
+        placeholder="Search library…"
         aria-autocomplete="list"
         :aria-expanded="open"
         :aria-controls="open ? listId : undefined"
@@ -31,15 +31,18 @@
           @mousedown.prevent
           @click="goTo(item)"
         >
-          <img v-if="item.imagePath" class="thumb" :src="item.imagePath" alt="" />
-          <div class="meta">
-            <div class="title">{{ item.title }}</div>
-            <div class="line">
-              <span class="pill" :class="toPillClass(item.area)">
-                {{ item.area }}
-              </span>
-            </div>
-          </div>
+          <AuthorThumbnail v-if="item.area === 'Author'" class="author-thumb" :name="item.title"
+                           :url="item.photoUrl" initials aria-hidden="true" />
+          <span v-else class="result-thumb" :class="{ 'result-thumb--cover': item.area === 'Book' }" aria-hidden="true">
+            <font-awesome-icon :icon="resultIcons[item.area] ?? faBook" />
+            <img v-if="item.imagePath" :key="item.imagePath" :src="item.imagePath" alt=""
+                 @error="$event.target.hidden = true" />
+          </span>
+          <span class="result-title">{{ item.title }}</span>
+          <span class="result-type">
+            <span class="pill" :class="toPillClass(item.area)">{{ item.area }}</span>
+            <font-awesome-icon :icon="faChevronRight" class="result-arrow" aria-hidden="true" />
+          </span>
         </li>
       </ul>
 
@@ -57,12 +60,15 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onBeforeUnmount, useId } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, useId, nextTick } from 'vue'
 import { useRouter } from 'vue-router'
+import { faBook, faChevronRight, faFolder, faLayerGroup, faListOl } from '@fortawesome/free-solid-svg-icons'
+import AuthorThumbnail from '@/components/AuthorThumbnail.vue'
 import { useSearch } from '@/composables/useSearch'
 import WishlistToggle from '@/components/WishlistToggle.vue'
 import { useWishlist } from '@/composables/useWishlist.js'
 
+const resultIcons = { Book: faBook, Collection: faFolder, Series: faListOl, Shelve: faLayerGroup }
 const router = useRouter()
 const {
   q, results, loading, error, open, activeIndex, close, move, reset
@@ -92,13 +98,19 @@ function goTo(item) {
   close()
 }
 
+async function moveWithKeyboard(direction) {
+  move(direction)
+  await nextTick()
+  wrapRef.value?.querySelector('[role="option"][aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' })
+}
+
 function onKeydown(e) {
   if (!open.value && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
     if (results.value.length) open.value = true
   }
   switch (e.key) {
-    case 'ArrowDown': e.preventDefault(); move(1); break
-    case 'ArrowUp':   e.preventDefault(); move(-1); break
+    case 'ArrowDown': e.preventDefault(); void moveWithKeyboard(1); break
+    case 'ArrowUp':   e.preventDefault(); void moveWithKeyboard(-1); break
     case 'Enter':
       if (open.value && activeIndex.value >= 0) {
         e.preventDefault()
@@ -129,53 +141,48 @@ function toPillClass(area) {
 </script>
 
 <style scoped>
-.search-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  max-width: 100%;
-}
-
-.search-input:hover { 
-  box-shadow: 0 0 6px var(--brand-glow);
-}
-
+.search-wrap { position: relative; width: 100%; }
 .search-input {
   position: relative;
-  flex: 1;
   min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: linear-gradient(180deg, #1d2739, #171f2d);
 }
-
-.search-input input {
-  width: 100%;
-  max-width: 100%;
+@media (prefers-reduced-motion: no-preference) {
+  .search-input { transition: border-color .16s ease, box-shadow .16s ease; }
+}
+@media (hover: hover) {
+  .search-input:hover { border-color: #4b6c99; box-shadow: 0 0 12px rgb(57 126 245 / 16%); }
+}
+.search-input:focus-within {
+  border-color: #72a5ff;
+  box-shadow: 0 0 0 3px rgb(83 142 255 / 20%), 0 0 22px rgb(52 123 255 / 21%);
+}
+.search-input input, .search-input input:focus {
   box-sizing: border-box;
-
-  height: 38px;                 /* 👈 altura igual aos botões */
-  line-height: 38px;            /* centra verticalmente o texto */
-  padding-left: 40px;           /* espaço para o ícone */
-  padding-right: 12px;          /* espaço no lado direito */
-  border-radius: 12px;          /* igual aos botões */
+  width: 100%;
+  height: 42px;
+  padding: 0 30px 0 39px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--text);
+  box-shadow: none;
+  outline: none;
 }
-
+.search-input input::placeholder { color: var(--sub); }
 .search-input .icon {
   position: absolute;
-  left: 14px;
+  left: 13px;
   top: 50%;
   transform: translateY(-50%);
-  opacity: .6;
-  width: 18px;           /* tamanho fixo */
-  height: 18px;
-  flex-shrink: 0;        /* não deixa o ícone encolher */
-  pointer-events: none;  /* não intercepta cliques no input */
+  width: 17px;
+  height: 17px;
+  color: #95acca;
+  pointer-events: none;
 }
-
-.search-input input:focus {
-  border-color: var(--brand);
-  box-shadow: 0 0 0 2px color-mix(in oklab, var(--brand) 40%, transparent);
-}
+.search-input:hover .icon, .search-input:focus-within .icon { color: #82b5ff; }
 .spinner {
   position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
   width: 14px; height: 14px; border-radius: 50%;
@@ -187,7 +194,10 @@ function toPillClass(area) {
 
 .search-panel {
   position: absolute;
-  top: 46px; left: 0; right: 0;
+  top: calc(100% + .45rem);
+  left: 0;
+  width: min(100%, 38rem);
+  box-sizing: border-box;
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -197,26 +207,43 @@ function toPillClass(area) {
   box-shadow: 0 12px 32px rgba(0,0,0,.35);
   z-index: 20;
 }
-.search-panel ul { list-style: none; margin: 0; padding: 0; max-height: 60vh; overflow: auto; }
+.search-panel ul { list-style: none; margin: 0; padding: 0; }
 .row {
   display: grid;
-  grid-template-columns: 40px 1fr;
-  gap: 10px;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  gap: .65rem;
   align-items: center;
-  padding: 8px;
-  border-radius: 10px;
+  min-height: 58px;
+  padding: .4rem .55rem;
+  border: 1px solid transparent;
+  border-radius: 9px;
   cursor: pointer;
 }
 .row:hover, .row.active {
-  background: color-mix(in oklab, var(--brand) 18%, transparent);
+  border-color: #344d75;
+  background: color-mix(in srgb, var(--brand) 15%, var(--panel));
 }
-.thumb {
-  width: 40px; height: 56px; object-fit: cover; border-radius: 6px; background: #0b0e14;
+.result-thumb, .author-thumb {
+  box-sizing: border-box;
   border: 1px solid var(--line);
+  background: #192a43;
+  color: #a6c1ed;
 }
-.meta .title { font-weight: 600; color: var(--text); }
-.meta .line { margin-top: 2px; }
-
+.author-thumb { --author-thumbnail-size: 42px; font-size: .75rem; font-weight: 700; }
+.result-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 7px;
+  overflow: hidden;
+}
+.result-thumb--cover { height: 56px; }
+.result-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.result-title { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.result-type { display: flex; align-items: center; gap: .5rem; }
+.result-arrow { color: #89b5fb; font-size: .7rem; }
 .pill {
   display: inline-block;
   padding: 2px 8px;
@@ -234,8 +261,8 @@ function toPillClass(area) {
 
 .pill--series {
   background: color-mix(in oklab, #ca4224 22%, transparent);
-  border-color: #ca4224;
-  color: #ca4224;
+  border-color: #f6a58f;
+  color: #f6a58f;
 }
 
 .pill--author {
@@ -264,16 +291,13 @@ function toPillClass(area) {
 }
 
 @media (max-width: 768px) {
-  .search-wrap {
-    position: relative;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    width: 100%;
-    max-width: 100%;
-  }
+  .search-wrap { position: static; }
+  .search-panel { width: 100%; }
+  .search-input input { padding-left: 29px; padding-right: 21px; font-size: 16px; }
+  .search-input .icon { left: 8px; width: 15px; height: 15px; }
+  .spinner { right: 5px; width: 11px; height: 11px; }
+  .row { gap: .45rem; }
 }
-
 .wishlist-results { list-style: none; margin: 0; padding: 6px 12px; border-top: 1px solid var(--line); }
 .wishlist-results li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
 </style>

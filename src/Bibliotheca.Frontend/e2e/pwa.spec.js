@@ -319,6 +319,35 @@ test('keyboard search highlights a result and opens its book', async ({ page }) 
   await expect(page.getByRole('heading', { name: 'Matilda' })).toBeVisible()
 })
 
+test('search fits author names, portraits and category pills on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const photoUrl = 'http://127.0.0.1:4180/logo.png?portrait'
+  const brokenPhoto = 'http://127.0.0.1:4180/portrait-missing.jpg'
+  await page.route(brokenPhoto, route => route.fulfill({ status: 404 }))
+  await page.route('**/api/search?**', route => route.fulfill({ json: [
+    { area: 'Author', id: '1', title: 'Peter V. Brett', photoUrl },
+    { area: 'Author', id: '2', title: 'William Peter Blatty', photoUrl: brokenPhoto },
+  ] }))
+  await page.goto('/dashboard')
+  await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible()
+  await page.getByRole('button', { name: 'Profile' }).click()
+  await expect(page.getByRole('menuitem', { name: 'Logout' })).toBeVisible()
+  await page.getByRole('button', { name: 'Profile' }).click()
+
+  const search = page.getByRole('combobox', { name: 'Search catalogue' })
+  await search.fill('Pet')
+  const result = page.getByRole('option', { name: /Peter V. Brett/ })
+  await expect(result.locator('img')).toHaveAttribute('src', photoUrl)
+  await expect(result.locator('.pill')).toHaveText('Author')
+  const withoutPhoto = page.getByRole('option', { name: /William Peter Blatty/ })
+  await expect(withoutPhoto.locator('.author-thumb')).toHaveText('WB')
+  const name = withoutPhoto.locator('.result-title')
+  const box = await name.boundingBox()
+  expect(box.width).toBeGreaterThan(120)
+  expect(box.height).toBeLessThan(30)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
 test('offline settings survive a reload, stay with their account and sync when back online', async ({ page, context }) => {
   const settingsLoaded = page.waitForResponse(response =>
     response.url().endsWith('/api/account/settings') && response.request().method() === 'GET',

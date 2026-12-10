@@ -305,7 +305,9 @@ public class CatalogueTests
         var (book, alice, _) = await SeedBookAsync(db);
         var storedBook = await db.Books.Include(row => row.Authors).SingleAsync();
         storedBook.Title = "Árvore";
-        Assert.Single(storedBook.Authors!).AuthorName = "João Árvore";
+        var author = Assert.Single(storedBook.Authors!);
+        author.AuthorName = "João Árvore";
+        author.PhotoUrl = "https://example.invalid/author.jpg";
         var shelf = await db.Shelves.SingleAsync(row => row.UserId == alice.UserId);
         shelf.ShelveName = "Leituras Árvore";
         db.BookSeries.Add(new BookSeries { Name = "Árvore Collection" });
@@ -318,6 +320,8 @@ public class CatalogueTests
 
         Assert.Equal(new[] { "Author", "Book", "Collection", "Series", "Shelve" }, matches.Select(item => item.Area).Order());
         Assert.Equal($"/api/books/{book.BookId}/cover", Assert.Single(matches, item => item.Area == "Book").ImagePath);
+
+        Assert.Equal(author.PhotoUrl, Assert.Single(matches, item => item.Area == "Author").PhotoUrl);
 
         var byIsbn = Assert.IsType<OkObjectResult>(await controller.SearchAsync(db, book.Isbn, default));
         Assert.Equal(book.BookId.ToString(), Assert.Single(Assert.IsAssignableFrom<IEnumerable<SearchController.SearchResultItem>>(byIsbn.Value)).Id);

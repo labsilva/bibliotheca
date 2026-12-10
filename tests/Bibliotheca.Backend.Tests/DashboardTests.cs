@@ -100,6 +100,16 @@ public class DashboardTests
         filtered = Assert.IsType<OkObjectResult>(await library.ListAsync(db, null, 0, 20, default, genreId: 0));
         Assert.Empty(Assert.IsType<PaginatedResult<BookIndexItem>>(filtered.Value).Items);
 
+        var bobInsights = await DashboardFor("bob").LibraryInsightsAsync(db, default);
+        var insight = Assert.Single(bobInsights);
+        Assert.Equal(books[0].BookId, insight.Id);
+        Assert.Equal(BookReadingStatus.Read, insight.Status);
+        Assert.Equal(120, insight.Pages);
+        Assert.Equal("bob shelf", insight.Shelf);
+        Assert.Equal(new[] { "Writer A", "Writer B" }, insight.Authors.Select(author => author.Name));
+        Assert.Equal(new[] { "Fiction", "Mystery" }, insight.Genres.Select(genre => genre.Name));
+        Assert.Empty(await DashboardFor("no-books").LibraryInsightsAsync(db, default));
+
         var empty = await LoadDashboardAsync(db, "no-books");
         Assert.Null(empty.CurrentBook);
         Assert.Empty(empty.CurrentBooks);
@@ -121,17 +131,18 @@ public class DashboardTests
 
     private static async Task<DashboardModel> LoadDashboardAsync(BibliothecaDbContext db, string username)
     {
-        var controller = new DashboardController
-        {
-            ControllerContext = new ControllerContext
-            {
-                HttpContext = new DefaultHttpContext
-                {
-                    User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", username)], "test"))
-                }
-            }
-        };
-        var response = Assert.IsType<OkObjectResult>(await controller.DashboardAsync(db, default));
+        var response = Assert.IsType<OkObjectResult>(await DashboardFor(username).DashboardAsync(db, default));
         return Assert.IsType<DashboardModel>(response.Value);
     }
+
+    private static DashboardController DashboardFor(string username) => new()
+    {
+        ControllerContext = new ControllerContext
+        {
+            HttpContext = new DefaultHttpContext
+            {
+                User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", username)], "test"))
+            }
+        }
+    };
 }

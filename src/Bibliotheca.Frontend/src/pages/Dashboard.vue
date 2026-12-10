@@ -145,17 +145,19 @@
           <p v-else class="muted">No shelves yet.</p>
         </section>
       </div>
+      <LibraryInsights />
     </template>
   </main>
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, ref, watch } from 'vue'
 import { faChartBar, faChevronLeft, faChevronRight, faUsers } from '@fortawesome/free-solid-svg-icons'
 import SingleStatPanel from '@/components/charts/SingleStatPanel.vue'
 import { getDashboardData } from '@/composables/useDashboard.js'
 import { getApiBase } from '@/lib/getApiBase'
 
+const LibraryInsights = defineAsyncComponent(() => import('@/components/dashboard/LibraryInsights.vue'))
 const { data, loading, error } = getDashboardData()
 const currentBooks = computed(() => data.value?.currentBooks ??
   (data.value?.currentBook ? [data.value.currentBook] : []))

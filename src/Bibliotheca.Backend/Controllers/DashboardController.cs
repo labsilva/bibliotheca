@@ -99,6 +99,42 @@ public class DashboardController : Controller
         return Ok(model);
     }
 
+    [HttpGet("library-insights")]
+    [Authorize]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<DashboardLibraryBook[]> LibraryInsightsAsync(
+        [FromServices] BibliothecaDbContext context, CancellationToken token)
+    {
+        var owner = User.GetUsername();
+        var books = await context.UsersBooks.AsNoTracking().Where(row => row.User.Name == owner)
+            .OrderBy(row => row.Book.Title).ThenBy(row => row.BookId)
+            .Select(row => new
+            {
+                Id = row.BookId, row.Book.Title, row.Book.PublishedOn, row.ReadingStatus,
+                row.ReadingTimestamp, row.Rating, Favorite = row.Favorite || row.AddedToFavoritesAt != null,
+                ShelfId = row.Shelve == null ? null : (int?)row.Shelve.ShelveId,
+                Shelf = row.Shelve == null ? null : row.Shelve.ShelveName,
+                Authors = row.Book.Authors!.OrderBy(author => author.AuthorName)
+                    .Select(author => new DashboardLibraryTag(author.AuthorId, author.AuthorName)).ToArray(),
+                Genres = row.Book.Genres!.OrderBy(genre => genre.Genre)
+                    .Select(genre => new DashboardLibraryTag(genre.BookGenreId, genre.Genre)).ToArray(),
+                Series = row.Book.Series == null ? null : new DashboardLibraryTag(row.Book.Series.SeriesId, row.Book.Series.Name)
+            }).AsSplitQuery().ToArrayAsync(token);
+
+        var pages = await context.Database.SqlQuery<LibraryPageCount>($"""
+            SELECT b.BookId AS Id, CAST(json_extract(b.AdditionalData, '$.pages') AS TEXT) AS Value
+            FROM UsersBooks ub JOIN Users u ON u.Id = ub.UserId JOIN Books b ON b.BookId = ub.BookId
+            WHERE u.Name = {owner} AND json_type(b.AdditionalData, '$.pages') IN ('integer', 'text')
+            """).ToDictionaryAsync(row => row.Id, row => row.Value, token);
+
+        return books.Select(book => new DashboardLibraryBook(book.Id, book.Title, book.PublishedOn?.Year,
+            int.TryParse(pages.GetValueOrDefault(book.Id), out var count) && count > 0 ? count : null,
+            book.ReadingStatus, book.ReadingTimestamp, book.Favorite, book.Rating, book.ShelfId, book.Shelf,
+            book.Authors, book.Genres, book.Series)).ToArray();
+    }
+
+    private sealed record LibraryPageCount(int Id, string Value);
+
     private static readonly Expression<Func<UserBook, DashboardBook>> BookProjection = book => new DashboardBook(
         book.BookId, book.Book.Title,
         string.Join(", ", book.Book.Authors!.OrderBy(author => author.AuthorId).Select(author => author.AuthorName)),

@@ -82,6 +82,11 @@
             </SettingsSection>
           </template>
 
+          <SettingsSection v-else-if="activeCategory === 'dashboard'" title="Dashboard panels">
+            <SettingsToggle v-for="panel in dashboardPanels" :key="panel.key"
+              v-model="store.library[panel.key]" :label="panel.title" :description="panel.description" />
+          </SettingsSection>
+
           <template v-else-if="activeCategory === 'imports'">
             <SettingsSection
               id="isbn-upload"
@@ -152,8 +157,11 @@ import DatabaseBackups from '@/components/settings/DatabaseBackups.vue'
 import BackendLogs from '@/components/settings/BackendLogs.vue'
 import UserDirectory from '@/components/settings/UserDirectory.vue'
 
+import { dashboardPanels } from '@/config/dashboardPanels.js'
+
 const categories = [
   { id: 'library', label: 'Library' },
+  { id: 'dashboard', label: 'Dashboard' },
   { id: 'imports', label: 'Imports' },
   { id: 'metadata', label: 'Metadata' },
   { id: 'cleanup', label: 'Data cleanup' },

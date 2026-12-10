@@ -1337,6 +1337,12 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             original.EnsureSuccessStatusCode();
             using var patch = await client.PatchAsJsonAsync(path, new { library = new { readingBooksCount = 18 } });
             patch.EnsureSuccessStatusCode();
+            using var dashboardPatch = await client.PatchAsJsonAsync(path, new { library = new
+            {
+                showRandomBook = false, showGenreMap = true, showAuthorJourney = false,
+                showReadingReview = true, showLibraryConstellation = false
+            } });
+            dashboardPatch.EnsureSuccessStatusCode();
             using var invalid = await client.PatchAsJsonAsync(path, new { library = new { readingBooksCount = 2 } });
             Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
@@ -1346,6 +1352,11 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var library = settings.GetProperty("library");
             Assert.Equal(18, library.GetProperty("readingBooksCount").GetInt32());
             Assert.False(library.GetProperty("showShelves").GetBoolean());
+            Assert.False(library.GetProperty("showRandomBook").GetBoolean());
+            Assert.True(library.GetProperty("showGenreMap").GetBoolean());
+            Assert.False(library.GetProperty("showAuthorJourney").GetBoolean());
+            Assert.True(library.GetProperty("showReadingReview").GetBoolean());
+            Assert.False(library.GetProperty("showLibraryConstellation").GetBoolean());
             Assert.True(settings.GetProperty("other").GetProperty("enabled").GetBoolean());
         }
         finally

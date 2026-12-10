@@ -738,3 +738,65 @@ test('bulk reading updates unshelved books and reports a removed book', async ({
   await expect(page.getByText('Read', { exact: true })).toBeVisible()
   await expect(page.getByText('Second book')).toHaveCount(0)
 })
+
+test('dashboard insights use library data and follow saved panel preferences', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const year = new Date().getFullYear()
+  const author = { id: 1, name: 'Ursula K. Le Guin' }
+  const fantasy = { id: 2, name: 'Fantasy' }
+  let settings = {}
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'share', { value: async data => { window.sharedReview = data } })
+    const contentWindow = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow')
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+      ...contentWindow,
+      get() {
+        const frame = contentWindow.get.call(this)
+        if (frame && this.title === 'Printable reading review') {
+          frame.print = () => { window.printedReview = frame.document.body.textContent }
+        }
+        return frame
+      },
+    })
+  })
+  await page.route('**/api/dashboard', route => route.fulfill({ json: {
+    readBooks: { count: 1 }, unreadBooks: { count: 1 }, currentYearReadBooks: { count: 1 },
+    totalPagesRead: { count: 200 }, readByMonth: Array(12).fill(0),
+  } }))
+  await page.route('**/api/dashboard/library-insights', route => route.fulfill({ json: [
+    { id: 1, title: 'A Wizard of Earthsea', publicationYear: 1968, status: 'Read',
+      finishedOn: year + '-01-12', pages: 200, favorite: true, authors: [author], genres: [fantasy] },
+    { id: 2, title: 'The Tombs of Atuan', publicationYear: 1971, status: 'Unread',
+      pages: 170, authors: [author], genres: [fantasy] },
+  ] }))
+  await page.route('**/api/account/settings', route => {
+    if (route.request().method() === 'PATCH') Object.assign(settings, route.request().postDataJSON().library)
+    return route.fulfill({ json: { library: settings } })
+  })
+  await page.goto('/dashboard')
+  const random = page.getByRole('region', { name: 'Next book at random' })
+  await random.getByLabel('Genre').selectOption({ label: 'Fantasy' })
+  await random.getByRole('button', { name: 'Draw a book' }).click()
+  await expect(random.getByRole('link', { name: 'Open book' })).toHaveAttribute('href', '/books/2')
+  await expect(page.getByRole('region', { name: 'Genre map' })).toContainText('1 of 2 read')
+  await expect(page.getByRole('region', { name: 'Author journey' })).toContainText('1 of 2 books read')
+  const review = page.getByRole('region', { name: 'Reading year in review' })
+  await review.getByRole('button', { name: 'Share' }).click()
+  expect(await page.evaluate(() => window.sharedReview.text)).toContain('200 known pages')
+  await review.getByRole('button', { name: 'Export PDF' }).click()
+  await expect.poll(() => page.evaluate(() => window.printedReview)).toContain('A Wizard of Earthsea')
+  const graph = page.getByRole('region', { name: 'Library constellation' })
+  await graph.getByRole('button', { name: /The Tombs of Atuan ·/ }).click()
+  await expect(graph.getByRole('link', { name: 'Open book' })).toHaveAttribute('href', '/books/2')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+
+  await page.goto('/settings?section=dashboard')
+  const switches = page.getByRole('switch')
+  await expect(switches).toHaveCount(5)
+  for (const control of await switches.all()) await control.click()
+  await expect.poll(() => Object.values(settings).filter(value => value === false).length).toBe(5)
+  await page.goto('/dashboard')
+  await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible()
+  await expect(random).toHaveCount(0)
+  await expect(graph).toHaveCount(0)
+})

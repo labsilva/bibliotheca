@@ -1,0 +1,22 @@
+.import-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .45rem;
+  min-height: 44px;
+  padding: .4rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: .875rem;
+}
+.import-control:hover:not(:disabled) { border-color: var(--brand); }
+.import-control[aria-pressed="true"], .import-control--primary {
+  border-color: var(--brand);
+  color: var(--brand-glow);
+  background: color-mix(in srgb, var(--brand) 13%, var(--panel));
+}
+.import-control--icon { min-width: 44px; padding-inline: .45rem; }
+.import-control:disabled { opacity: .6; }

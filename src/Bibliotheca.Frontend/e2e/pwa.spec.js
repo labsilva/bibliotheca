@@ -640,6 +640,10 @@ test('reviews and retries failed ISBNs across multiple import batches on mobile'
   await expect(page.getByText('4 ISBNs to resolve')).toBeVisible()
   const table = page.getByRole('table', { name: 'Failed ISBNs' })
   await expect(table.locator('tbody tr')).toHaveCount(4)
+  const selectPage = page.getByRole('checkbox', { name: 'Select all on this page' })
+  await selectPage.check()
+  await expect(page.getByRole('button', { name: 'Retry 4 selected' })).toBeVisible()
+  await selectPage.uncheck()
   await expect(table.locator('time').first()).toHaveAttribute('datetime', createdAtUtc)
   await expect(table.locator('.count-cell')).toHaveText(['1', '2', '3', '4'])
   await page.getByRole('button', { name: 'Copy ISBN ' + failures[0].isbn }).click()
@@ -658,6 +662,9 @@ test('reviews and retries failed ISBNs across multiple import batches on mobile'
   await page.getByRole('button', { name: 'Resolved', exact: true }).click()
   await expect(page.getByText('3 ISBNs resolved')).toBeVisible()
   await expect(table.getByText(failures[1].isbn, { exact: true })).toBeVisible()
+  await page.setViewportSize({ width: 1280, height: 844 })
+  await expect(table.getByRole('columnheader', { name: 'Failures' })).toHaveCSS('white-space', 'nowrap')
+  expect(await table.evaluate(element => element.parentElement.scrollWidth <= element.parentElement.clientWidth)).toBe(true)
 })
 
 test('assigns unshelved books in bulk and undoes the assignment', async ({ page }) => {

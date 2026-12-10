@@ -1,11 +1,21 @@
 <template>
   <div class="history">
-    <NeonButton :disabled="loading" @click="refresh">Check import status</NeonButton>
+    <div v-if="consolidated" class="history-toolbar">
+      <nav class="history-tabs" aria-label="Import history views">
+        <button type="button" class="import-control" :aria-pressed="!showFailures" @click="showFailures = false">
+          <font-awesome-icon :icon="faLayerGroup" aria-hidden="true" /> All batches
+        </button>
+        <button type="button" class="import-control" :aria-pressed="showFailures" @click="openFailures()">
+          <font-awesome-icon :icon="faCircleExclamation" aria-hidden="true" /> Failed ISBNs
+        </button>
+      </nav>
+      <button type="button" class="import-control import-control--icon" title="Check import status"
+              aria-label="Check import status" :disabled="loading" @click="refresh">
+        <font-awesome-icon :icon="faRotateRight" aria-hidden="true" />
+      </button>
+    </div>
+    <NeonButton v-else :disabled="loading" @click="refresh">Check import status</NeonButton>
     <p v-if="error" role="alert">{{ error }}</p>
-    <nav v-if="consolidated" class="history-tabs" aria-label="Import history views">
-      <button type="button" :aria-pressed="!showFailures" @click="showFailures = false">All batches</button>
-      <button type="button" :aria-pressed="showFailures" @click="openFailures()">Failed ISBNs</button>
-    </nav>
     <ImportFailureInbox v-if="showFailures" :batch-id="batchId" :revision="imports" @clear-batch="batchId = null" />
     <div v-else aria-live="polite">
       <p v-if="loading && !imports.length">Loading imports…</p>
@@ -15,7 +25,7 @@
           <time :datetime="entry.createdAtUtc">{{ new Date(entry.createdAtUtc).toLocaleString() }}</time>
           <strong>{{ statusLabels[entry.status] }}</strong>
           <span>{{ entry.succeeded }} of {{ entry.total }} imported, {{ entry.failed }} failed, {{ entry.pending }} pending</span>
-          <button v-if="consolidated && entry.isbnFailureCount" type="button" class="failure-link"
+          <button v-if="consolidated && entry.isbnFailureCount" type="button" class="import-control failure-link"
                   @click="openFailures(entry.id)">
             {{ entry.isbnFailureCount }} ISBN {{ entry.isbnFailureCount === 1 ? 'failure' : 'failures' }}
           </button>
@@ -29,6 +39,7 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { faCircleExclamation, faLayerGroup, faRotateRight } from '@fortawesome/free-solid-svg-icons'
 import ImportFailures from './ImportFailures.vue'
 import ImportFailureInbox from './ImportFailureInbox.vue'
 import NeonButton from '@/components/settings/NeonButton.vue'
@@ -70,10 +81,12 @@ onMounted(refresh)
 onBeforeUnmount(() => lifecycle.abort())
 </script>
 
+<style scoped src="./import-controls.css"></style>
+
 <style scoped>
 .history { margin-top: 1rem; }
-.history-tabs { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .75rem; }
-.history-tabs button[aria-pressed="true"], .failure-link { color: var(--brand-glow); border-color: var(--brand); }
+.history-toolbar, .history-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.history-toolbar { justify-content: space-between; margin-block-end: 1rem; }
 .failure-link { margin-top: .35rem; }
 ul { padding-inline-start: 1.25rem; }
 li > * { display: block; }

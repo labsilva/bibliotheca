@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
 import api from '@/lib/http.js'
-import { faCopy, faPen, faRotateRight, faTrash } from '@fortawesome/free-solid-svg-icons'
+import { faCheck, faClock, faCopy, faPen, faRotateRight, faTrash } from '@fortawesome/free-solid-svg-icons'
 import { refreshImportHistory } from '@/composables/useImportHistory'
 
 const props = defineProps({ batchId: String, revision: Array })
@@ -35,6 +35,7 @@ function groupByBatch(entries) {
 }
 const retryable = computed(() => resolved.value ? [] : data.value.items.filter(entry => !entry.retrying))
 const allSelected = computed(() => retryable.value.length > 0 && retryable.value.every(entry => selected.has(key(entry))))
+const someSelected = computed(() => !allSelected.value && retryable.value.some(entry => selected.has(key(entry))))
 
 watch(() => props.batchId, () => {
   setView(false)
@@ -166,34 +167,43 @@ const reasonLines = entry => (entry.reason || 'Import failed.').split('\n').filt
 <template>
   <div class="failure-inbox" :aria-busy="loading">
     <div class="inbox-toolbar">
-      <div>
-        <strong>{{ data.total }} {{ data.total === 1 ? 'ISBN' : 'ISBNs' }} {{ resolved ? 'resolved' : 'to resolve' }}</strong>
-      </div>
-      <div class="inbox-actions">
-        <button type="button" :disabled="busy" :aria-pressed="!resolved" @click="setView(false)">Unresolved</button>
-        <button type="button" :disabled="busy" :aria-pressed="resolved" @click="setView(true)">Resolved</button>
-        <button v-if="batchId" type="button" :disabled="busy" @click="$emit('clear-batch')">Show all batches</button>
+      <strong>{{ data.total }} {{ data.total === 1 ? 'ISBN' : 'ISBNs' }} {{ resolved ? 'resolved' : 'to resolve' }}</strong>
+      <div class="inbox-actions" role="group" aria-label="Failure status">
+        <button type="button" class="import-control" :disabled="busy" :aria-pressed="!resolved" @click="setView(false)">
+          <font-awesome-icon :icon="faClock" aria-hidden="true" /> Unresolved
+        </button>
+        <button type="button" class="import-control" :disabled="busy" :aria-pressed="resolved" @click="setView(true)">
+          <font-awesome-icon :icon="faCheck" aria-hidden="true" /> Resolved
+        </button>
+        <button v-if="batchId" type="button" class="import-control" :disabled="busy" @click="$emit('clear-batch')">Show all batches</button>
       </div>
     </div>
 
-    <div v-if="retryable.length || selected.size" class="inbox-toolbar">
-      <button v-if="retryable.length" type="button" :disabled="busy" @click="togglePage">
-        {{ allSelected ? 'Clear selection on this page' : `Select all ${retryable.length} on this page` }}
+    <div v-if="selected.size" class="inbox-toolbar selection-bar">
+      <span>{{ selected.size }} selected</span>
+      <button type="button" class="import-control import-control--primary" :disabled="busy"
+              @click="retry([...selected.values()])">
+        <font-awesome-icon :icon="faRotateRight" aria-hidden="true" /> Retry {{ selected.size }} selected
       </button>
-      <button v-if="selected.size" type="button" class="retry-selected" :disabled="busy"
-              @click="retry([...selected.values()])">Retry {{ selected.size }} selected</button>
     </div>
     <p v-if="loading" role="status">Loading failed ISBNs…</p>
-    <p v-if="error" role="alert">{{ error }} <button type="button" @click="reload++">Try again</button></p>
+    <p v-if="error" role="alert">{{ error }} <button type="button" class="import-control" @click="reload++">Try again</button></p>
     <p v-if="actionError" role="alert">{{ actionError }}</p>
     <p v-if="message" role="status">{{ message }}</p>
     <p v-if="!loading && !error && !data.items.length">{{ resolved ? 'No resolved ISBNs yet.' : 'No ISBNs to resolve.' }}</p>
 
+    <label v-if="retryable.length" class="mobile-select">
+      <input type="checkbox" :checked="allSelected" :indeterminate="someSelected" :disabled="busy" @change="togglePage" />
+      Select all on this page
+    </label>
     <div v-if="data.items.length" class="table-wrap">
       <table class="failure-table" aria-label="Failed ISBNs">
         <thead>
           <tr>
-            <th v-if="!resolved" scope="col">Select</th>
+            <th v-if="!resolved" scope="col" class="select-cell">
+              <input type="checkbox" aria-label="Select all on this page" title="Select all on this page"
+                     :checked="allSelected" :indeterminate="someSelected" :disabled="busy || !retryable.length" @change="togglePage" />
+            </th>
             <th scope="col">ISBN</th>
             <th scope="col">Last attempt</th>
             <th scope="col">Failures</th>
@@ -224,23 +234,23 @@ const reasonLines = entry => (entry.reason || 'Import failed.').split('\n').filt
                   <input :value="corrections.get(key(entry))" autocomplete="off" required
                          @input="corrections.set(key(entry), $event.target.value)" />
                 </label>
-                <button type="submit" :disabled="busy">Retry corrected ISBN</button>
-                <button type="button" @click="editing = ''">Cancel</button>
+                <button type="submit" class="import-control import-control--primary" :disabled="busy">Retry corrected ISBN</button>
+                <button type="button" class="import-control" @click="editing = ''">Cancel</button>
               </form>
             </td>
             <td class="row-actions">
               <div class="inbox-actions">
-                <button v-if="entry.isbn" type="button" :aria-label="`Copy ISBN ${entry.isbn}`" title="Copy ISBN" @click="copy(entry)">
+                <button v-if="entry.isbn" type="button" :aria-label="`Copy ISBN ${entry.isbn}`" class="import-control import-control--icon" title="Copy ISBN" @click="copy(entry)">
                   <font-awesome-icon :icon="faCopy" aria-hidden="true" />
                 </button>
                 <template v-if="!resolved && !entry.retrying">
-                  <button type="button" :aria-label="`Edit ISBN ${entry.isbn}`" title="Edit ISBN" :disabled="busy" @click="openEditor(entry)">
+                  <button type="button" :aria-label="`Edit ISBN ${entry.isbn}`" class="import-control import-control--icon" title="Edit ISBN" :disabled="busy" @click="openEditor(entry)">
                     <font-awesome-icon :icon="faPen" aria-hidden="true" />
                   </button>
-                  <button v-if="entry.isbn" type="button" :aria-label="`Retry ISBN ${entry.isbn}`" title="Retry" :disabled="busy" @click="retry([entry])">
+                  <button v-if="entry.isbn" type="button" :aria-label="`Retry ISBN ${entry.isbn}`" class="import-control import-control--icon" title="Retry" :disabled="busy" @click="retry([entry])">
                     <font-awesome-icon :icon="faRotateRight" aria-hidden="true" />
                   </button>
-                  <button type="button" :aria-label="`Discard ISBN ${entry.isbn}`" title="Discard" :disabled="busy" @click="discard(entry)">
+                  <button type="button" :aria-label="`Discard ISBN ${entry.isbn}`" class="import-control import-control--icon" title="Discard" :disabled="busy" @click="discard(entry)">
                     <font-awesome-icon :icon="faTrash" aria-hidden="true" />
                   </button>
                 </template>
@@ -251,22 +261,32 @@ const reasonLines = entry => (entry.reason || 'Import failed.').split('\n').filt
       </table>
     </div>
     <div v-if="page || data.total > size" class="inbox-toolbar">
-      <button type="button" :disabled="busy || !page" @click="page--">Previous failures</button>
+      <button type="button" class="import-control" :disabled="busy || !page" @click="page--">Previous failures</button>
       <span>Page {{ page + 1 }}</span>
-      <button type="button" :disabled="busy || (page + 1) * size >= data.total" @click="page++">Next failures</button>
+      <button type="button" class="import-control" :disabled="busy || (page + 1) * size >= data.total" @click="page++">Next failures</button>
     </div>
   </div>
 </template>
 
+<style scoped src="./import-controls.css"></style>
+
 <style scoped>
-.failure-inbox { display: grid; min-width: 0; gap: .75rem; }
+.failure-inbox { display: grid; min-width: 0; gap: .75rem; container-type: inline-size; }
 .inbox-toolbar, .inbox-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .inbox-toolbar { justify-content: space-between; }
-button[aria-pressed="true"], .retry-selected { color: var(--brand-glow); border-color: var(--brand); }
+.selection-bar {
+  padding: .5rem .75rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+.mobile-select { display: none; }
 .table-wrap { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); overflow: auto; }
 .failure-table { width: 100%; border-collapse: collapse; text-align: start; font-size: .9rem; }
 th, td { padding: .65rem .6rem; text-align: start; vertical-align: top; }
 thead { background: var(--muted); color: var(--sub); }
+thead th { white-space: nowrap; vertical-align: middle; }
+.count-cell { text-align: center; }
 tbody tr { border-top: 1px solid var(--line); }
 .isbn-cell, .count-cell { font-variant-numeric: tabular-nums; }
 .attempt-cell, .count-cell { color: var(--sub); }
@@ -276,12 +296,13 @@ tbody tr { border-top: 1px solid var(--line); }
 .error-cell summary { cursor: pointer; color: var(--brand-glow); }
 .error-cell ul { padding-inline-start: 1.25rem; }
 .error-cell form input { display: block; max-width: 100%; margin-block: .4rem; }
-.select-cell input { width: 18px; height: 18px; accent-color: var(--brand); }
-button { min-height: 36px; }
-.row-actions button { min-width: 36px; color: var(--text); }
-.row-actions .inbox-actions { flex-wrap: nowrap; gap: .3rem; }
-@media (max-width: 760px) {
+.select-cell input, .mobile-select input { width: 18px; height: 18px; accent-color: var(--brand); }
+.row-actions .inbox-actions { display: grid; grid-template-columns: repeat(2, max-content); gap: .3rem; }
+@container (max-width: 540px) {
   .failure-table, tbody { display: block; }
+  .mobile-select { display: flex; align-items: center; gap: .5rem; min-height: 44px; }
+  thead input { display: none; }
+  .count-cell { text-align: start; }
   thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   tbody tr {
     display: grid;
@@ -293,7 +314,6 @@ button { min-height: 36px; }
   .isbn-cell { grid-column: 2; align-self: center; }
   .attempt-cell, .count-cell, .error-cell, .row-actions { grid-column: 1 / -1; }
   td[data-label]::before { content: attr(data-label) " · "; }
-  .row-actions button { min-width: 44px; }
-  button { min-height: 44px; }
+  .row-actions .inbox-actions { display: flex; flex-wrap: wrap; }
 }
 </style>

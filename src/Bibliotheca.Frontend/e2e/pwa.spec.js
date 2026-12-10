@@ -331,10 +331,15 @@ test('search fits author names, portraits and category pills on mobile', async (
     { area: 'Author', id: '2', title: 'William Peter Blatty', photoUrl: brokenPhoto },
   ] }))
   await page.goto('/dashboard')
-  await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible()
-  await page.getByRole('button', { name: 'Profile' }).click()
+  await expect(page.getByRole('link', { name: 'Settings' })).toHaveCount(0)
+  const profile = page.getByRole('button', { name: 'Profile' })
+  await profile.click()
   await expect(page.getByRole('menuitem', { name: 'Logout' })).toBeVisible()
-  await page.getByRole('button', { name: 'Profile' }).click()
+  await expect(page.getByRole('menu').getByText('Scalar')).toHaveCount(0)
+  await page.getByRole('menuitem', { name: 'Settings' }).click()
+  await expect(page).toHaveURL(/\/settings$/)
+  await expect(profile).toHaveAttribute('aria-expanded', 'false')
+  await page.goBack()
 
   const search = page.getByRole('combobox', { name: 'Search catalogue' })
   await search.fill('Pet')

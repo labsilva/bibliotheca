@@ -9,9 +9,6 @@
     <div class="actions">
       <AddBookButton @click="showAdd = true" />
       <div class="secondary-actions">
-        <RouterLink class="settings-link" :to="{ name: 'settings' }" aria-label="Settings" title="Settings">
-          <font-awesome-icon icon="fa-solid fa-gear" aria-hidden="true" />
-        </RouterLink>
         <ProfileMenu />
       </div>
     </div>
@@ -41,7 +38,7 @@ const showAdd = ref(false)
 .topbar-center { flex: 1 1 auto; min-width: 0; }
 .actions { flex: none; }
 .secondary-actions { gap: .1rem; padding-inline-start: .45rem; border-inline-start: 1px solid var(--line); }
-.menu-button, .settings-link {
+.menu-button {
   display: inline-grid;
   place-items: center;
   flex: none;
@@ -56,8 +53,7 @@ const showAdd = ref(false)
   text-decoration: none;
 }
 .menu-button { border-color: var(--line); background: var(--panel); }
-.menu-button:hover, .settings-link:hover { background: var(--brand-hover); color: var(--brand-glow); }
-.settings-link.router-link-active { color: var(--brand-glow); }
+.menu-button:hover { background: var(--brand-hover); color: var(--brand-glow); }
 @media (max-width: 768px) {
   .topbar-wrap, .actions { gap: .3rem; }
   .secondary-actions { padding-inline-start: .2rem; }

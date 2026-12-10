@@ -22,7 +22,9 @@
         <div class="profile-item name" role="menuitem" tabindex="-1">
           {{ userName || 'Utilizador' }}
         </div>
-        <a class="profile-item" :href="scalarUrl" target="_blank">Scalar</a>
+        <RouterLink class="profile-item settings-item" role="menuitem" :to="{ name: 'settings' }" @click="isOpen = false">
+          <font-awesome-icon icon="fa-solid fa-gear" aria-hidden="true" /> Settings
+        </RouterLink>
         <button
           class="profile-item logout"
           role="menuitem"
@@ -39,13 +41,11 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { faCircleUser } from '@fortawesome/free-solid-svg-icons'
 import { getUser, logout } from '@/auth/oidc'
-import { getApiBase } from '@/lib/getApiBase'
 
 const isOpen = ref(false)
 const profileWrap = ref(null)
 const userName = ref(null)
 
-const scalarUrl = ref(getApiBase() + "/scalar");
 
 async function loadUserName() {
     const currentUser = await getUser()
@@ -117,12 +117,8 @@ onBeforeUnmount(() => {
   font-size: .95rem;
 }
 
-a.profile-item {
-  border:1px solid var(--line);
-  color:var(--text);
-  align-items:center;
-  cursor:pointer;
-}
+.settings-item { display: flex; align-items: center; gap: .5rem; color: var(--text); }
+.settings-item:hover, .settings-item:focus-visible { background: var(--brand-hover); }
 
 .profile-item.name {
   font-weight: 600;

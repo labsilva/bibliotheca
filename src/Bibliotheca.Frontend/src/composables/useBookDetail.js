@@ -123,6 +123,13 @@ export function useBookDetail(id) {
     })
   }
 
+  function restoreAutomaticCover() {
+    return save('cover', 'Could not restore automatic covers. Please try again.', async (current, bookId) => {
+      await api.delete(`/api/books/${bookId}/cover/manual`, { signal: lifecycle.signal })
+      current.book.hasManualCover = false
+    })
+  }
+
   function refreshMetadata() {
     return save('refresh', 'Could not refresh book metadata. Please try again.', async (current, bookId) => {
       const { data } = await api.post(`/api/catalogue-refresh/books/${bookId}`, {}, { signal: lifecycle.signal })
@@ -154,6 +161,6 @@ export function useBookDetail(id) {
 
   return {
     book, loading, error, actionError, saving,
-    saveReadingStatus, saveShelf, saveRating, saveComments, saveTag, removeBook, refreshMetadata, uploadCover,
+    saveReadingStatus, saveShelf, saveRating, saveComments, saveTag, removeBook, refreshMetadata, uploadCover, restoreAutomaticCover,
   }
 }

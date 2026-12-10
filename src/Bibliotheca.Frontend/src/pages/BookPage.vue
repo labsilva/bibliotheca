@@ -11,7 +11,8 @@
       @comment="saveComments"
       @tag="saveTag"
       @refresh="refreshMetadata"
-      @upload-cover="uploadCover"
+      @upload-cover="onUploadCover"
+      @automatic-cover="restoreAutomaticCover"
       @delete="onDelete"
     />
   </div>
@@ -29,11 +30,16 @@ const route = useRoute()
 const router = useRouter()
 const {
   book, loading, error, actionError, saving,
-  saveReadingStatus, saveShelf, saveRating, saveComments, saveTag, removeBook, refreshMetadata, uploadCover,
+  saveReadingStatus, saveShelf, saveRating, saveComments, saveTag, removeBook, refreshMetadata, uploadCover, restoreAutomaticCover,
 } = useBookDetail(() => route.params.id)
 const confirmOpen = ref(false)
 
 watch(() => route.params.id, () => { confirmOpen.value = false })
+
+async function onUploadCover(image, done) {
+  const saved = await uploadCover(image)
+  done?.(saved)
+}
 
 async function onDelete() {
   const deleted = await removeBook()

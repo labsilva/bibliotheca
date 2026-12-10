@@ -587,7 +587,10 @@ public class CatalogueTests
         var cover = Assert.IsType<FileContentResult>(await controller.CoverAsync(db, book.BookId, default));
         Assert.Equal("image/png", cover.ContentType);
         Assert.Equal(new byte[] { 1 }, cover.FileContents);
-        Assert.IsType<NotFoundResult>(await controller.CoverAsync(db, newer.BookId, default));
+        var placeholder = Assert.IsType<FileContentResult>(await controller.CoverAsync(db, newer.BookId, default));
+        Assert.Equal("image/png", placeholder.ContentType);
+        Assert.True(placeholder.FileContents.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71 }));
+        Assert.IsType<NotFoundResult>(await controller.CoverAsync(db, -1, default));
     }
 
     [Fact]

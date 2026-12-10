@@ -27,13 +27,10 @@ public class FetchBookJob
             Isbn = isbn
         }, cancellationToken);
         if (data.Success)
-            return new StoreFetchedBookArgs { Book = data.Book, Cover = data.Cover };
+            return new StoreFetchedBookArgs { Book = data.Book, Cover = data.Cover.Success ? data.Cover : null };
 
-        _logger.LogWarning("ISBN {Isbn} data fetch failed", isbn);
-        var metadataFailed = !data.Book.Success;
-        var summary = metadataFailed ? "No metadata was found for this ISBN." : "Could not retrieve the book cover.";
-        var attempts = metadataFailed ? data.Book.FailedAttempts : data.Cover.FailedAttempts;
-        throw new BookImportException(string.Join("\n", new[] { summary }.Concat(attempts)));
+        _logger.LogWarning("ISBN {Isbn} metadata fetch failed", isbn);
+        throw new BookImportException(string.Join("\n", new[] { "No metadata was found for this ISBN." }.Concat(data.Book.FailedAttempts)));
     }
 
     internal async Task<int> StoreAsync(StoreFetchedBookArgs data, CancellationToken cancellationToken)

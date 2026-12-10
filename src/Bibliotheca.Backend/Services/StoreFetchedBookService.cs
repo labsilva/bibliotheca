@@ -116,7 +116,7 @@ public class StoreFetchedBookService : IServiceExecutor<StoreFetchedBookArgs, St
 
     internal static bool RefreshCover(Book book, FetchedCover? cover)
     {
-        if (cover is not { Success: true, Image.Length: > 0 } || string.IsNullOrWhiteSpace(cover.MimeType))
+        if (book.HasManualCover || cover is not { Success: true, Image.Length: > 0 } || string.IsNullOrWhiteSpace(cover.MimeType))
             return false;
 
         var changed = book.BookCover?.MimeType != cover.MimeType ||

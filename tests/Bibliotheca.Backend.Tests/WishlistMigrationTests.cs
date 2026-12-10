@@ -21,12 +21,12 @@ public sealed class WishlistMigrationTests
                 INSERT INTO "Users" ("Id", "Name", "Email", "FullName", "Password", "Settings")
                 VALUES (1, 'reader', 'reader@example.invalid', 'Reader', 'fixture', '{{}}')
                 """);
-            database.Books.Add(new Book
-            {
-                BookId = 1, Isbn = "9780140328721", Title = "Matilda", Search = "matilda",
-                CreatedBy = "reader", ModifiedBy = "reader"
-            });
-            await database.SaveChangesAsync();
+            await database.Database.ExecuteSqlRawAsync("""
+                INSERT INTO "Books" ("BookId", "Isbn", "Title", "Search", "CreatedBy", "ModifiedBy",
+                    "CreatedAt", "ModifiedOn", "LastMetadataRefreshOn")
+                VALUES (1, '9780140328721', 'Matilda', 'matilda', 'reader', 'reader',
+                    '2026-01-01', '2026-01-01', '2026-01-01')
+                """);
         }
 
         await using (var database = new BibliothecaDbContext(options))

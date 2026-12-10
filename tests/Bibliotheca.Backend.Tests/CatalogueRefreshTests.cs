@@ -7,6 +7,8 @@ using Bibliotheca.Backend.Jobs;
 using Bibliotheca.Backend.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -159,6 +161,106 @@ public class CatalogueRefreshTests
             Assert.Equal(mismatched.BookId, Assert.Single(report.Errors).BookId);
         }
         finally { directory.Delete(true); }
+    }
+
+    [Fact]
+    public async Task ManualCoverSurvivesCatalogueRefreshUntilAutomaticModeIsRestored()
+    {
+        await using var db = await TestDatabase.CreateDatabaseAsync();
+        var book = new Book { Title = "Original", Isbn = "9780140328721", CreatedBy = "test", ModifiedBy = "test" };
+        db.Books.Add(book);
+        await db.SaveChangesAsync();
+        var id = book.BookId;
+        var controller = new BooksController(NullLogger<BooksController>.Instance)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() }
+        };
+        byte[] manual = [0xff, 0xd8, 0xff, 0xd9];
+        using var image = new MemoryStream(manual);
+        Assert.IsType<NoContentResult>(await controller.UploadCoverAsync(db, id,
+            new Microsoft.AspNetCore.Http.FormFile(image, 0, image.Length, "image", "cover.jpg"), default));
+
+        var options = new DbContextOptionsBuilder<BibliothecaDbContext>()
+            .UseSqlite(db.Database.GetDbConnection()).AddInterceptors(new DiacriticsInterceptor()).Options;
+        var services = new ServiceCollection().AddLogging();
+        services.AddScoped(_ => new BibliothecaDbContext(options));
+        services.AddScoped<FetchBookService>();
+        services.AddScoped<FetchBookCoverService>();
+        services.AddScoped<FetchBookMetadataService>();
+        services.AddScoped<StoreFetchedBookService>();
+        services.AddSingleton<IAuthorProfileLookup>(NoAuthorPhotoLookup.Instance);
+        services.AddSingleton<IBookFetcher, FixtureFetcher>();
+        services.AddSingleton<ICoverFetcher, IsbnCoverFetcher>();
+        await using var provider = services.BuildServiceProvider();
+        var worker = new CatalogueRefreshWorker(provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<CatalogueRefreshWorker>.Instance);
+
+        Assert.IsType<AcceptedResult>(await Controller(db).StartBook(id, default));
+        Assert.True(await worker.ProcessNextAsync(default));
+        db.ChangeTracker.Clear();
+        var refreshed = await db.Books.Include(row => row.BookCover).SingleAsync();
+        Assert.Equal("Updated title", refreshed.Title);
+        Assert.True(refreshed.HasManualCover);
+        Assert.Equal(manual, refreshed.BookCover!.Cover);
+
+        Assert.IsType<NoContentResult>(await controller.RestoreAutomaticCoverAsync(db, id, default));
+        Assert.Equal(manual, (await db.Books.Include(row => row.BookCover).SingleAsync()).BookCover!.Cover);
+        Assert.IsType<AcceptedResult>(await Controller(db).StartBook(id, default));
+        Assert.True(await worker.ProcessNextAsync(default));
+        db.ChangeTracker.Clear();
+        refreshed = await db.Books.Include(row => row.BookCover).SingleAsync();
+        Assert.False(refreshed.HasManualCover);
+        Assert.Equal(new byte[] { 1, 2, 3 }, refreshed.BookCover!.Cover);
+    }
+
+    [Fact]
+    public async Task MigrationPreservesExistingUncreditedCoversAndLeavesSourcedCoversAutomatic()
+    {
+        await using var db = await TestDatabase.CreateDatabaseAsync();
+        var manual = new Book { Title = "Manual", Isbn = "1", CreatedBy = "test", ModifiedBy = "test",
+            BookCover = new BookCover { Cover = [1], MimeType = "image/png" } };
+        var sourced = new Book { Title = "Sourced", Isbn = "2", CreatedBy = "test", ModifiedBy = "test",
+            BookCover = new BookCover { Cover = [2], MimeType = "image/png" },
+            ExternalLinks = [new BookExternalLinks { Notes = "Book cover", Url = "https://example.invalid/cover.png" }] };
+        db.Books.AddRange(manual, sourced);
+        await db.SaveChangesAsync();
+
+        await db.GetService<IMigrator>().MigrateAsync("20261209223852_InitialReadingStatus");
+        await db.Database.MigrateAsync();
+        db.ChangeTracker.Clear();
+        var books = await db.Books.Include(row => row.BookCover).OrderBy(row => row.Isbn).ToArrayAsync();
+        Assert.True(books[0].HasManualCover);
+        Assert.Equal(new byte[] { 1 }, books[0].BookCover!.Cover);
+        Assert.False(books[1].HasManualCover);
+        Assert.Equal(new byte[] { 2 }, books[1].BookCover!.Cover);
+    }
+
+    [Fact]
+    public async Task IsbnImportStoresMetadataAndServesPlaceholderWhenNoCoverIsFound()
+    {
+        await using var db = await TestDatabase.CreateDatabaseAsync();
+        var job = new FetchBookJob(
+            new FetchBookMetadataService(
+                new FetchBookService([new FixtureFetcher()], NullLogger<FetchBookService>.Instance),
+                new FetchBookCoverService([], NullLogger<FetchBookCoverService>.Instance),
+                NullLogger<FetchBookMetadataService>.Instance),
+            new StoreFetchedBookService(db, NullLogger<StoreFetchedBookService>.Instance, NoAuthorPhotoLookup.Instance),
+            NullLogger<FetchBookJob>.Instance);
+        var fetched = await job.FetchAsync("9780140328721", default);
+        Assert.Null(fetched.Cover);
+        var id = await job.StoreAsync(fetched, default);
+        var book = await db.Books.Include(row => row.BookCover).SingleAsync();
+        Assert.Equal("Updated title", book.Title);
+        Assert.Null(book.BookCover);
+        Assert.False(book.HasManualCover);
+
+        var controller = new BooksController(NullLogger<BooksController>.Instance)
+        {
+            ControllerContext = new ControllerContext { HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext() }
+        };
+        var cover = Assert.IsType<FileContentResult>(await controller.CoverAsync(db, id, default));
+        Assert.Equal("image/png", cover.ContentType);
+        Assert.True(cover.FileContents.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71 }));
+        Assert.Equal("public, no-cache", controller.Response.Headers.CacheControl.ToString());
     }
 
     [Fact]

@@ -65,7 +65,7 @@ public sealed class CatalogueRefreshWorker(IServiceScopeFactory scopes, ILogger<
                         metadata.Isbn = book.Isbn;
                         if (book.PublishedOn.HasValue && edition.Details?.PublishedOn is null)
                             metadata.PublishedOn = null;
-                        var cover = await scope.ServiceProvider.GetRequiredService<ExternalEditionCover>()
+                        var cover = book.HasManualCover ? null : await scope.ServiceProvider.GetRequiredService<ExternalEditionCover>()
                             .FetchAsync(providerId, edition, timeout.Token);
                         var changed = await scope.ServiceProvider.GetRequiredService<StoreFetchedBookService>().RefreshExistingAsync(book,
                             new StoreFetchedBookArgs { Book = metadata, Cover = cover }, timeout.Token);
@@ -75,10 +75,10 @@ public sealed class CatalogueRefreshWorker(IServiceScopeFactory scopes, ILogger<
                 else
                 {
                     var fetched = await scope.ServiceProvider.GetRequiredService<FetchBookMetadataService>()
-                        .ExecuteAsync(new FetchBookMetadataServiceArgs { Isbn = isbn, FailOnProviderErrors = true }, timeout.Token).WaitAsync(timeout.Token);
+                        .ExecuteAsync(new FetchBookMetadataServiceArgs { Isbn = isbn, FailOnProviderErrors = true, SkipCover = book.HasManualCover }, timeout.Token).WaitAsync(timeout.Token);
                     if (!fetched.Book.Success)
                     {
-                        var cover = await scope.ServiceProvider.GetRequiredService<FetchBookCoverService>()
+                        var cover = book.HasManualCover ? null : await scope.ServiceProvider.GetRequiredService<FetchBookCoverService>()
                             .ExecuteAsync(new FetchBookCoverServiceArgs { Isbn = isbn }, timeout.Token);
                         var changed = StoreFetchedBookService.RefreshCover(book, cover);
                         if (changed) book.ModifiedOn = DateTime.Now;

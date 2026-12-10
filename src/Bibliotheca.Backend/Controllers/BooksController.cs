@@ -129,7 +129,7 @@ public class BooksController : Controller
         }
 
         var book = new CatalogueBookDetail(data.BookId, data.Isbn, data.Title, data.Subtitle, data.PublishedOn,
-            data.ModifiedOn, data.AdditionalData,
+            data.ModifiedOn, data.AdditionalData, data.HasManualCover,
             data.Authors?.Select(row => new BookAuthorDetail(row.AuthorId, row.AuthorName, row.PhotoUrl)).ToArray() ?? [],
             data.Genres?.Select(row => new BookGenreDetail(row.BookGenreId, row.Genre)).ToArray() ?? [],
             data.Tags.Select(row => new BookTagDetail(row.TagId, row.Tag)).ToArray(),
@@ -147,7 +147,7 @@ public class BooksController : Controller
         ShelfDetails[] Shelves, DateOnly? ReadingDate, bool CanManage);
 
     public sealed record CatalogueBookDetail(int BookId, string Isbn, string Title, string? Subtitle, DateTime? PublishedOn, DateTime ModifiedOn,
-        Dictionary<string, object>? AdditionalData, BookAuthorDetail[] Authors, BookGenreDetail[] Genres, BookTagDetail[] Tags,
+        Dictionary<string, object>? AdditionalData, bool HasManualCover, BookAuthorDetail[] Authors, BookGenreDetail[] Genres, BookTagDetail[] Tags,
         BookLinkDetail[] ExternalLinks, PublisherDetail? Publisher, CollectionDetail? Collection, SeriesDetail? Series);
 
     public sealed record ReaderBookDetails(int BookId, BookReadingStatus ReadingStatus, DateTime? ReadingTimestamp,
@@ -198,20 +198,31 @@ public class BooksController : Controller
         int id,
         CancellationToken cancellationToken)
     {
-        var cover = await dbContext.Books.AsNoTracking().Where(book => book.BookId == id)
-            .Select(book => book.BookCover).FirstOrDefaultAsync(cancellationToken);
-        if (cover is null || cover.Cover is not { Length: > 0 } || string.IsNullOrWhiteSpace(cover.MimeType))
+        var book = await dbContext.Books.AsNoTracking().Where(book => book.BookId == id)
+            .Select(book => new { book.BookCover }).FirstOrDefaultAsync(cancellationToken);
+        if (book is null)
             return NotFound();
 
+        var cover = book.BookCover;
+        var placeholder = cover is null || cover.Cover is not { Length: > 0 } || string.IsNullOrWhiteSpace(cover.MimeType);
+        var (bytes, mimeType) = placeholder ? (PlaceholderCover.Value, "image/png") : (cover!.Cover, cover.MimeType);
         var seconds = Math.Clamp(_configuration?.GetValue<int?>("CoverCache:MaxAgeSeconds") ?? 86400, 0, 31536000);
-        Response.Headers.CacheControl = $"public, max-age={seconds}";
+        Response.Headers.CacheControl = placeholder ? "public, no-cache" : $"public, max-age={seconds}";
         using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
-        hash.AppendData(System.Text.Encoding.UTF8.GetBytes(cover.MimeType));
-        hash.AppendData(cover.Cover);
+        hash.AppendData(System.Text.Encoding.UTF8.GetBytes(mimeType));
+        hash.AppendData(bytes);
         var etag = new Microsoft.Net.Http.Headers.EntityTagHeaderValue(
             '"' + Convert.ToHexString(hash.GetHashAndReset()) + '"');
-        return File(cover.Cover, cover.MimeType, lastModified: null, entityTag: etag);
+        return File(bytes, mimeType, lastModified: null, entityTag: etag);
     }
+
+    private static readonly Lazy<byte[]> PlaceholderCover = new(() =>
+    {
+        using var image = typeof(BooksController).Assembly.GetManifestResourceStream("Bibliotheca.PlaceholderCover")!;
+        using var buffer = new MemoryStream();
+        image.CopyTo(buffer);
+        return buffer.ToArray();
+    });
 
     private const int MaxCoverBytes = 5 * 1024 * 1024;
 
@@ -246,8 +257,29 @@ public class BooksController : Controller
         book.BookCover ??= new BookCover();
         book.BookCover.Cover = bytes;
         book.BookCover.MimeType = mimeType;
+        book.HasManualCover = true;
         dbContext.RemoveRange(book.ExternalLinks.Where(link => link.Notes == "Book cover"));
         book.ModifiedOn = DateTime.UtcNow;
+        book.ModifiedBy = User.GetUsername();
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
+
+    /// <summary>Allows future catalogue refreshes to replace the current cover.</summary>
+    [HttpDelete("{id}/cover/manual")]
+    [Authorize(Policy = CataloguePolicies.Manage)]
+    public async Task<IActionResult> RestoreAutomaticCoverAsync(
+        [FromServices] BibliothecaDbContext dbContext,
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var book = await dbContext.Books.AsTracking().SingleOrDefaultAsync(row => row.BookId == id, cancellationToken);
+        if (book is null)
+            return NotFound();
+        if (!book.HasManualCover)
+            return NoContent();
+
+        book.HasManualCover = false;
         book.ModifiedBy = User.GetUsername();
         await dbContext.SaveChangesAsync(cancellationToken);
         return NoContent();

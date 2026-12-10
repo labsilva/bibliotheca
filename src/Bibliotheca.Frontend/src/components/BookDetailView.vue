@@ -48,8 +48,18 @@
                     aria-label="Upload cover" @click="coverInput?.click()">
               <font-awesome-icon :icon="faImage" aria-hidden="true" />
             </button>
+            <button type="button" :disabled="saving.cover || saving.refresh" title="Photograph cover"
+                    aria-label="Photograph cover" @click="photoOpen = true">
+              <font-awesome-icon :icon="faCamera" aria-hidden="true" />
+            </button>
+            <button v-if="book.book.hasManualCover" type="button" :disabled="saving.cover || saving.refresh"
+                    title="Use automatic cover" aria-label="Use automatic cover" @click="emit('automatic-cover')">
+              <font-awesome-icon :icon="faWandMagicSparkles" aria-hidden="true" />
+            </button>
+            <CoverPhotoEditor v-if="photoOpen" @close="photoOpen = false"
+                              @save="(image, done) => emit('upload-cover', image, done)" />
           </template>
-          <button type="button" :disabled="saving.refresh" title="Refresh metadata"
+          <button type="button" :disabled="saving.refresh || saving.cover" title="Refresh metadata"
                   aria-label="Refresh metadata" @click="emit('refresh')">
             <font-awesome-icon :icon="faRotate" aria-hidden="true" />
             {{ saving.refresh ? '…' : '' }}
@@ -72,7 +82,7 @@
       </div>
     </div>
 
-    <p v-if="saving.cover" role="status">Uploading cover…</p>
+    <p v-if="saving.cover" role="status">Saving cover…</p>
     <p v-if="saving.refresh" role="status">Refreshing book metadata…</p>
     <p v-if="actionError" role="alert">{{ actionError }}</p>
     <div class="body">
@@ -140,7 +150,8 @@ import { computed, ref } from 'vue'
 import WishlistToggle from '@/components/WishlistToggle.vue'
 import { useWishlist } from '@/composables/useWishlist.js'
 
-import { faImage, faRotate } from '@fortawesome/free-solid-svg-icons'
+import { faCamera, faImage, faRotate, faWandMagicSparkles } from '@fortawesome/free-solid-svg-icons'
+import CoverPhotoEditor from '@/components/CoverPhotoEditor.vue'
 import ConfirmModal from '@/components/ConfirmModal.vue'
 import TagPicker from '@/components/TagPicker.vue'
 import ContributorsList from '@/components/ContributorsList.vue'
@@ -157,10 +168,11 @@ const props = defineProps({
   saving: { type: Object, required: true },
   actionError: { type: String, default: '' },
 })
-const emit = defineEmits(['status', 'shelf', 'rate', 'comment', 'tag', 'delete', 'refresh', 'upload-cover'])
+const emit = defineEmits(['status', 'shelf', 'rate', 'comment', 'tag', 'delete', 'refresh', 'upload-cover', 'automatic-cover'])
 const confirmOpen = defineModel('confirmOpen', { type: Boolean, default: false })
 
 const coverInput = ref(null)
+const photoOpen = ref(false)
 function selectCover(event) {
   const input = event.target
   const image = input.files?.[0]

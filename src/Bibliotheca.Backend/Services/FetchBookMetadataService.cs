@@ -32,7 +32,7 @@ public class FetchBookMetadataService : IServiceExecutor<FetchBookMetadataServic
         }, cancellationToken);
         IsbnImportMetrics.Metadata.Record(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!book.Success)
+        if (!book.Success || args.SkipCover)
             return new FetchBookMetadataServiceResult
             {
                 Isbn = args.Isbn,
@@ -58,6 +58,7 @@ public record FetchBookMetadataServiceArgs
 {
     public string Isbn { get; init; }
     public bool FailOnProviderErrors { get; init; }
+    public bool SkipCover { get; init; }
 }
 
 public record FetchBookMetadataServiceResult

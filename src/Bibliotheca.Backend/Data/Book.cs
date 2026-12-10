@@ -16,6 +16,8 @@ public class Book
     public virtual ICollection<BookGenre>? Genres { get; set; }
     public Dictionary<string, object>? AdditionalData { get; set; }
     public virtual BookCover? BookCover { get; set; }
+    [ConcurrencyCheck]
+    public bool HasManualCover { get; set; }
     public virtual BookSeries? Series { get; set; }
     public virtual Collection? Collection { get; set; }
     public virtual Publisher? Publisher { get; set; }

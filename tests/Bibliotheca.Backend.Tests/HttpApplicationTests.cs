@@ -1188,12 +1188,15 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
                     Assert.Equal(2020, reference.Book.PublishedOn?.Year);
                     using var client = CreateClient(restarted);
                     using var response = await client.GetAsync($"/api/books/{reference.BookId}/cover", deadline.Token);
-                    Assert.Equal(hasCover ? HttpStatusCode.OK : HttpStatusCode.NotFound, response.StatusCode);
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                    Assert.Equal("image/png", response.Content.Headers.ContentType?.MediaType);
+                    var image = await response.Content.ReadAsByteArrayAsync(deadline.Token);
                     if (hasCover)
+                        Assert.Equal(isbn is null ? new byte[] { 4, 5, 6 } : new byte[] { 1, 2, 3 }, image);
+                    else
                     {
-                        Assert.Equal("image/png", response.Content.Headers.ContentType?.MediaType);
-                        Assert.Equal(isbn is null ? new byte[] { 4, 5, 6 } : new byte[] { 1, 2, 3 },
-                            await response.Content.ReadAsByteArrayAsync(deadline.Token));
+                        Assert.True(response.Headers.CacheControl?.NoCache);
+                        Assert.True(image.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71 }));
                     }
                     break;
                 }

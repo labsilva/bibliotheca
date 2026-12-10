@@ -233,6 +233,10 @@ namespace Bibliotheca.Backend.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("HasManualCover")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("Isbn")
                         .IsRequired()
                         .HasColumnType("TEXT");

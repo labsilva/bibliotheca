@@ -120,6 +120,21 @@ ID before and after the restart and verify an ISBN lookup and cover import.
 Restore the previous script and restart to roll back. To return to the
 previous configuration, set `Extractors__Providers__bertrand__Enabled=false` and restart the API.
 
+## Sítio do Livro
+
+The bundled `sitiodolivro` package checks the ISBN-13 in the technical details
+on `old.sitiodolivro.pt` before returning metadata or downloading a cover.
+It can also follow verified author credits to biographies and portraits.
+It requires no credentials. For custom installations, copy the complete
+`extractors/sitiodolivro` package and restart the API. To disable it, set
+`Extractors__Providers__sitiodolivro__Enabled=false` and restart the API.
+
+```sh
+dotnet Bibliotheca.Backend.dll extractors check sitiodolivro metadata --isbn 9789896370923
+dotnet Bibliotheca.Backend.dll extractors check sitiodolivro cover --isbn 9789896370923
+dotnet Bibliotheca.Backend.dll extractors check sitiodolivro authorBiography --name "Margaret Doody" --isbn 9789896370923
+```
+
 ## Biblio.pt
 
 The bundled `biblio` package submits the ISBN-13 through the Biblio.pt homepage

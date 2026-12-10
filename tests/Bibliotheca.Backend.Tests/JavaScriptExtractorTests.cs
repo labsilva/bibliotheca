@@ -373,6 +373,85 @@ public class JavaScriptExtractorTests
     }
 
     [ExtractorBrowserFact]
+    public async Task SitioDoLivroVerifiesEditionBeforeReturningCoverOrAuthor()
+    {
+        const string origin = "https://old.sitiodolivro.pt";
+        const string profile = "/pt/autor/jane-doe/42/";
+        const string image = "/fotos/livros/cover.jpg";
+        const string photo = "/fotos/autores/jane-doe.jpg";
+        byte[] coverBytes = [255, 216, 255, 217];
+        var reportedIsbn = Isbn;
+        var requests = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var runtime = new ExtractorRuntime(Microsoft.Extensions.Options.Options.Create(new PlaywrightOptions()),
+            new FixtureClientFactory(request =>
+            {
+                var path = request.RequestUri!.AbsolutePath;
+                requests.Enqueue(path);
+                return path switch
+                {
+                    "/pt/livro/isbn/" + Isbn + "/" => Html($$"""
+                        <div class="resumoInfo">
+                          <div class="info"><h1>Example</h1><h3><a href="{{profile}}">Jane Doe</a></h3></div>
+                          <div id="galeriazoom1"><div class="img"><img src="{{image}}"></div></div>
+                        </div>
+                        <div class="tabsMain"><h2><a id="sinopseDetalhe">Sinopse</a></h2> A synopsis.</div>
+                        <ul id="fichaTecnica">
+                          <li><b>ISBN:</b> {{reportedIsbn}}</li>
+                          <li><b>Editora:</b> Publisher</li>
+                          <li><b>Idioma:</b> Português</li>
+                          <li><b>Data de Publicação:</b> 2010</li>
+                          <li><b>Encadernação:</b> Capa Mole - 576 páginas</li>
+                        </ul>
+                        """),
+                    image => new(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(coverBytes) { Headers = { ContentType = new("image/jpeg") } }
+                    },
+                    profile => Html($$"""
+                        <div class="resumoInfo">
+                          <div class="capa"><img src="{{photo}}"></div>
+                          <div class="infoAutor"><h1>Jane Doe</h1><div class="texto">A biography.</div></div>
+                        </div>
+                        """),
+                    _ => new(HttpStatusCode.NotFound)
+                };
+            }));
+
+        var folder = Path.Combine(AppContext.BaseDirectory, "bundled-extractors", "sitiodolivro");
+        var manifest = JsonSerializer.Deserialize<ExtractorManifest>(
+            await File.ReadAllTextAsync(Path.Combine(folder, "manifest.json")), AuthorBiographyResult.JsonOptions)!;
+        var definition = new ExtractorDefinition(manifest with { RequireAuthorEvidence = true },
+            await File.ReadAllTextAsync(Path.Combine(folder, manifest.Entry)), manifest.Priority);
+        var fetcher = new JavaScriptExtractorFetcher(definition, runtime);
+        var lookup = new JavaScriptAuthorBiographyLookup(definition, runtime);
+        AuthorBiographyEdition[] editions = [new(Isbn)];
+
+        var book = await fetcher.FetchBookAsync(Isbn, default);
+        Assert.True(book.Success);
+        Assert.Equal("Example", book.Title);
+        Assert.Equal(["Jane Doe"], book.Authors);
+        Assert.Equal("Publisher", book.PublishedBy);
+        Assert.Equal(new DateTime(2010, 1, 1), book.PublishedOn);
+        Assert.Equal("576", book.Metadata[FetchedBook.FetchedBookMetadataTotalPages]);
+        Assert.Equal("A synopsis.", book.Metadata[FetchedBook.FetchedBookMetadataSynopsis]);
+
+        var cover = await fetcher.FetchCoverAsync(Isbn, default);
+        Assert.Equal(origin + image, cover.Url);
+        Assert.Equal(coverBytes, cover.Image);
+        var biography = await lookup.FindAsync("Jane Doe", editions, default);
+        Assert.Equal("A biography.", biography?.Biography);
+        Assert.Equal(origin + profile, biography?.SourceUrl);
+        Assert.Equal(origin + photo, biography?.PhotoUrl);
+
+        requests.Clear();
+        reportedIsbn = "9789896370923";
+        Assert.False((await fetcher.FetchBookAsync(Isbn, default)).Success);
+        Assert.False((await fetcher.FetchCoverAsync(Isbn, default)).Success);
+        Assert.Null(await lookup.FindAsync("Jane Doe", editions, default));
+        Assert.DoesNotContain(profile, requests);
+    }
+
+    [ExtractorBrowserFact]
     public async Task BiographyPilotsRequireAConfirmedEditionAndUnambiguousAuthor()
     {
         foreach (var id in new[] { "wook", "bertrand", "goodreads" })

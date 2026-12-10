@@ -1,0 +1,14 @@
+{
+  "id": "sitiodolivro",
+  "name": "Sítio do Livro",
+  "contractVersion": 1,
+  "entry": "extract.js",
+  "operations": ["metadata", "cover", "authorBiography"],
+  "navigationOrigins": ["https://old.sitiodolivro.pt"],
+  "resourceOrigins": ["https://old.sitiodolivro.pt"],
+  "authorEvidence": {
+    "linkSelector": ".resumoInfo .info h3 a[href*='/pt/autor/']",
+    "profilePath": "^/pt/autor/[^/]+/([0-9]+)/?$",
+    "editionPath": "^/pt/livro/[^/]+/[0-9]{13}/?$"
+  }
+}

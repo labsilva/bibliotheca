@@ -26,7 +26,7 @@ public class FetchBookJob
         {
             Isbn = isbn
         }, cancellationToken);
-        if (data.Success)
+        if (data.Book.Success)
             return new StoreFetchedBookArgs { Book = data.Book, Cover = data.Cover.Success ? data.Cover : null };
 
         _logger.LogWarning("ISBN {Isbn} metadata fetch failed", isbn);

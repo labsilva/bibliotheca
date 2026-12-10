@@ -66,5 +66,11 @@ public record FetchBookMetadataServiceResult
     public string Isbn { get; init; }
     public FetchedBook Book { get; init; }
     public FetchedCover Cover { get; init; }
-    public bool Success => Book.Success;
+    public bool Success
+    {
+        get
+        {
+            return Book.Success && Cover.Success;
+        }
+    }
 }

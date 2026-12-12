@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "engines": {
-    "node": "^22.22.2 || ^24.15.0 || ^26.13.1"
+    "node": "^22.22.2 || ^24.15.0 || ^26.15.0"
   },
   "scripts": {
     "dev": "vite",
@@ -35,12 +35,19 @@
     "vue-router": "^5.5.1"
   },
   "overrides": {
-    "editorconfig": { "minimatch": "11.0.9" },
-    "js-beautify": { "glob": "14.0.6" },
-    "workbox-build": { "glob": "14.0.6" }
+    "editorconfig": {
+      "minimatch": "11.0.10"
+    },
+    "js-beautify": {
+      "glob": "14.0.6"
+    },
+    "workbox-build": {
+      "glob": "14.0.6"
+    },
+    "minimatch@^11": "11.0.10"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
+    "@playwright/test": "1.66.0",
     "@vitejs/plugin-vue": "^6.0.11",
     "@vitest/coverage-v8": "5.1.1",
     "@vue/test-utils": "^2.6.0",

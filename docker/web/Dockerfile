@@ -1,7 +1,7 @@
 # =========
 # STAGE 1: Build (Node)
 # =========
-FROM node:26.13.1-alpine AS build
+FROM node:26.15.0-alpine AS build
 WORKDIR /app
 
 # Agora copia o resto do código
@@ -23,7 +23,7 @@ RUN npm run build
 # =========
 # STAGE 2: Runtime (Nginx estático)
 # =========
-FROM nginx:1.30.8-alpine
+FROM nginx:1.30.9-alpine
 RUN apk upgrade --no-cache && apk add --no-cache nodejs
 COPY docker/web/runtime-config.mjs /opt/bibliotheca/runtime-config.mjs
 

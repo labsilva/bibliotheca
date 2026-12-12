@@ -47,7 +47,7 @@ registrations.AddSingleton(services => new ExtractorRuntime(
 
 await using var services = registrations.BuildServiceProvider();
 var packages = services.GetServices<ExtractorDefinition>().Select(item => item.Manifest.Id).Order().ToArray();
-if (!packages.SequenceEqual(["abebooks", "amazon", "bertrand", "goodreads", "googlebooks", "hardcover", "isbndb", "openlibrary", "wook"]))
+if (!packages.SequenceEqual(["abebooks", "amazon", "bertrand", "biblio", "goodreads", "googlebooks", "hardcover", "isbndb", "openlibrary", "sitiodolivro", "wook"]))
     throw new InvalidOperationException("The deployed package inventory is incorrect.");
 
 var provider = services.GetServices<IExternalEditionProvider>().Single(item => item.Id == "googleBooks");

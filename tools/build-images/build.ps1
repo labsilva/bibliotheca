@@ -64,7 +64,7 @@ if ($Api) {
 }
 if ($Playwright) {
     $browserContext = Join-Path $repositoryRoot 'docker/playwright'
-    Docker-CreateImage -Dockerfile (Join-Path $browserContext 'Dockerfile') -Registry $Registry -ImageName 'bibliotheca-playwright' -ImageVersion '1.65.1' -Path $browserContext
+    Docker-CreateImage -Dockerfile (Join-Path $browserContext 'Dockerfile') -Registry $Registry -ImageName 'bibliotheca-playwright' -ImageVersion '1.66.0' -Path $browserContext
 }
 if ($App) {
     Docker-CreateImage -Dockerfile (Join-Path $repositoryRoot 'docker/app/Dockerfile') -Registry $Registry -ImageName 'bibliotheca-app' -ImageVersion 'latest' -Path $repositoryRoot

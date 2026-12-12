@@ -40,7 +40,8 @@ public class SearchController : Controller
                 Id = book.BookId,
                 Title = book.Title,
                 ExactIsbnMatch = book.Isbn == searchText,
-                Isbn = (string?)book.Isbn
+                Isbn = (string?)book.Isbn,
+                PhotoUrl = (string?)null
             });
 
         var series = dbContext.BookSeries
@@ -51,7 +52,8 @@ public class SearchController : Controller
                 Id = series.SeriesId,
                 Title = series.Name,
                 ExactIsbnMatch = false,
-                Isbn = (string?)null
+                Isbn = (string?)null,
+                PhotoUrl = (string?)null
             });
 
         var collections = dbContext.Collections
@@ -62,7 +64,8 @@ public class SearchController : Controller
                 Id = collection.CollectionId,
                 Title = collection.Name,
                 ExactIsbnMatch = false,
-                Isbn = (string?)null
+                Isbn = (string?)null,
+                PhotoUrl = (string?)null
             });
 
         var authors = dbContext.Authors
@@ -73,7 +76,8 @@ public class SearchController : Controller
                 Id = author.AuthorId,
                 Title = author.AuthorName,
                 ExactIsbnMatch = false,
-                Isbn = (string?)null
+                Isbn = (string?)null,
+                PhotoUrl = author.PhotoUrl
             });
 
         // Shelf links use names as identifiers, so collapse duplicate names before limiting the results.
@@ -86,7 +90,8 @@ public class SearchController : Controller
                 Id = 0,
                 Title = shelf.ShelveName,
                 ExactIsbnMatch = false,
-                Isbn = (string?)null
+                Isbn = (string?)null,
+                PhotoUrl = (string?)null
             })
             .Distinct();
 
@@ -106,7 +111,7 @@ public class SearchController : Controller
             {
                 SearchArea.Book => $"/api/books/{match.Id}/cover",
                 _ => string.Empty
-            }, EditionIsbn.Normalize(match.Isbn)));
+            }, EditionIsbn.Normalize(match.Isbn), match.PhotoUrl));
         return Ok(results);
     }
 
@@ -120,5 +125,5 @@ public class SearchController : Controller
     }
 
     /// <summary>A catalogue match with its navigation identifier and optional image path.</summary>
-    public sealed record SearchResultItem(string Area, string Id, string Title, string ImagePath, string? Isbn = null);
+    public sealed record SearchResultItem(string Area, string Id, string Title, string ImagePath, string? Isbn = null, string? PhotoUrl = null);
 }

@@ -18,7 +18,7 @@ internal static class ChromiumNetworkPolicy
     public static async Task AttachAsync(IBrowserContext context, IPage page,
         Func<Uri, bool, bool> allowsRequest, Func<Uri, Uri, bool, bool> allowsRedirect, Func<Uri, int> byteLimit,
         Func<CancellationToken, ValueTask<IDisposable>> requestGate,
-        Action<Exception> fail, Action<Exception, bool> blocked, CancellationToken token)
+        Action<Exception> fail, Action<Exception, bool, Uri> blocked, CancellationToken token)
     {
         var cdp = await context.NewCDPSessionAsync(page);
         var tree = await cdp.SendAsync("Page.getFrameTree");
@@ -37,6 +37,8 @@ internal static class ChromiumNetworkPolicy
         {
             var args = new Dictionary<string, object> { ["requestId"] = data.GetProperty("requestId").GetString()! };
             var document = data.GetProperty("resourceType").GetString() == "Document";
+            var mainDocument = document && data.TryGetProperty("frameId", out var frame) &&
+                frame.GetString() == mainFrameId;
             var url = new Uri(data.GetProperty("request").GetProperty("url").GetString()!);
             if (data.TryGetProperty("responseErrorReason", out _))
             {
@@ -63,6 +65,14 @@ internal static class ChromiumNetworkPolicy
 
             var status = code.GetInt32();
             var fields = data.TryGetProperty("responseHeaders", out var headers) ? headers.EnumerateArray().ToArray() : [];
+            // Stop at the challenge response before Chromium runs its scripts.
+            if (mainDocument && Values("cf-mitigated").Any(value =>
+                string.Equals(value.Trim(), "challenge", StringComparison.OrdinalIgnoreCase)))
+            {
+                await AbortAsync(new InvalidDataException(ExtractorFailureReason.UpstreamChallenge));
+                return;
+            }
+
             var lengths = Values("Content-Length").ToArray();
             var limit = byteLimit(url);
             if (lengths.Any(length => !long.TryParse(length, out var bytes) || bytes < 0 || bytes > limit))
@@ -81,7 +91,7 @@ internal static class ChromiumNetworkPolicy
                 }
                 if (!allowsRedirect(url, next, document))
                 {
-                    await AbortAsync(new InvalidDataException(ExtractorFailureReason.RedirectBlocked));
+                    await AbortAsync(new InvalidDataException(ExtractorFailureReason.RedirectBlocked), next);
                     return;
                 }
                 if (!target.AcceptRedirect(data, MaximumRedirects))
@@ -103,10 +113,9 @@ internal static class ChromiumNetworkPolicy
                 .Where(field => string.Equals(field.GetProperty("name").GetString(), name, StringComparison.OrdinalIgnoreCase))
                 .Select(field => field.GetProperty("value").GetString()!);
 
-            async Task AbortAsync(Exception error)
+            async Task AbortAsync(Exception error, Uri? destination = null)
             {
-                blocked(error, document &&
-                    data.TryGetProperty("frameId", out var frame) && frame.GetString() == mainFrameId);
+                blocked(error, mainDocument, destination ?? url);
                 target.ReleaseRequest(data);
                 args["errorReason"] = "BlockedByClient";
                 await target.SendAsync("Fetch.failRequest", args);

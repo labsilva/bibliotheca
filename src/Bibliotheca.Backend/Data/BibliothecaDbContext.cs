@@ -24,6 +24,8 @@ public class BibliothecaDbContext : DbContext
     public DbSet<AuthorRefreshItem> AuthorRefreshItems => Set<AuthorRefreshItem>();
     public DbSet<Book> Books { get; set; }
     public DbSet<BookImport> BookImports => Set<BookImport>();
+    public DbSet<ImportFailureDismissal> ImportFailureDismissals => Set<ImportFailureDismissal>();
+    public DbSet<ImportRetryLink> ImportRetryLinks => Set<ImportRetryLink>();
     public DbSet<CatalogueRefresh> CatalogueRefreshes => Set<CatalogueRefresh>();
     public DbSet<CatalogueRefreshItem> CatalogueRefreshItems => Set<CatalogueRefreshItem>();
     public DbSet<BookEditionReference> BookEditionReferences => Set<BookEditionReference>();
@@ -54,6 +56,9 @@ public class BibliothecaDbContext : DbContext
         modelBuilder.Entity<AuthorRefreshItem>().HasIndex(row => new { row.AuthorRefreshId, row.Status, row.Id });
         modelBuilder.Entity<CatalogueRefresh>().HasIndex(row => row.ActiveSlot).IsUnique();
         modelBuilder.Entity<CatalogueRefreshItem>().HasIndex(row => new { row.CatalogueRefreshId, row.Status, row.Id });
+        modelBuilder.Entity<ImportFailureDismissal>().HasKey(row => new { row.Owner, row.Isbn });
+        modelBuilder.Entity<ImportRetryLink>().HasKey(link => new { link.SourceImportId, link.SourcePosition, link.RetryImportId });
+        modelBuilder.Entity<ImportRetryLink>().HasIndex(link => new { link.RetryImportId, link.RetryPosition });
         modelBuilder.Entity<BookImport>().HasIndex(import => new { import.CompletedAtUtc, import.CreatedAtUtc });
         modelBuilder.Entity<BookImport>().HasIndex(import => new { import.Owner, import.BatchId });
         modelBuilder.Entity<BookImport>().Property(import => import.SelectedEdition).HasConversion(
@@ -79,6 +84,9 @@ public class BibliothecaDbContext : DbContext
         modelBuilder.Entity<UserBook>(build =>
         {
             build.Property(p => p.ReadingStatus).HasConversion<string>();
+            build.HasOne(row => row.Shelve).WithMany(shelf => shelf.Books)
+                .HasForeignKey("ShelveId1", "ShelveUserId")
+                .IsRequired(false).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<BookTag>(build =>

@@ -10,7 +10,9 @@ public sealed class BookImport
     public Services.ExternalEdition? SelectedEdition { get; init; }
     public Guid? BatchId { get; init; }
     public string[] IsbnFailureReasons { get; set; } = [];
+    public DateTime?[] IsbnAttemptedAtUtc { get; set; } = [];
     public int[] IsbnFailurePositions { get; set; } = [];
+    public BookReadingStatus? InitialReadingStatus { get; init; }
     public int? ShelfId { get; init; }
     public int? ResultBookId { get; set; }
     public int Total { get; init; }

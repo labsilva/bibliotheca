@@ -58,7 +58,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .node-version
-      - run: node --test docker/playwright/egress.test.mjs
+      - run: node --test docker/playwright/control.test.mjs docker/playwright/egress.test.mjs
       - name: Check distributed tool compatibility
         run: |
           cmp tools/install-extractor/install-extractor.mjs scripts/install-extractor.mjs
@@ -95,7 +95,7 @@ jobs:
 
   extractor-images:
     needs: extractor-manifests
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && !inputs.source_sha
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:

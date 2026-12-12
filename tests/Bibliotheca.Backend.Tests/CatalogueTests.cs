@@ -50,6 +50,14 @@ public class CatalogueTests
         var (book, alice, bob) = await SeedBookAsync(db);
         var controller = BooksControllerFor(alice.User.Name);
 
+        Assert.IsType<OkResult>(await controller.UpdateStatusAsync(db, book.BookId, new() { Status = "Reading" }, default));
+        var started = await db.UsersBooks.Where(row => row.UserId == alice.UserId)
+            .Select(row => row.ReadingStartedAtUtc).SingleAsync();
+        Assert.NotNull(started);
+        Assert.IsType<OkResult>(await controller.UpdateStatusAsync(db, book.BookId, new() { Status = "Reading" }, default));
+        Assert.Equal(started, await db.UsersBooks.Where(row => row.UserId == alice.UserId)
+            .Select(row => row.ReadingStartedAtUtc).SingleAsync());
+
         Assert.IsType<OkResult>(await controller.UpdateStatusAsync(db, book.BookId, new() { Status = "Read" }, default));
         Assert.IsType<OkResult>(await controller.UpdateRatingAsync(db, book.BookId, new() { Rating = 5 }, default));
         Assert.IsType<OkResult>(await controller.UpdateCommnetsAsync(db, book.BookId, new() { Comments = "Finished it" }, default));
@@ -58,6 +66,7 @@ public class CatalogueTests
         var updated = await db.UsersBooks.SingleAsync(row => row.BookId == book.BookId && row.UserId == alice.UserId);
         Assert.Equal(BookReadingStatus.Read, updated.ReadingStatus);
         Assert.NotNull(updated.ReadingTimestamp);
+        Assert.Null(updated.ReadingStartedAtUtc);
         Assert.Equal((short)5, updated.Rating);
         Assert.Equal("Finished it", updated.Comments);
 
@@ -65,6 +74,110 @@ public class CatalogueTests
         Assert.Equal(BookReadingStatus.Unread, unrelated.ReadingStatus);
         Assert.Null(unrelated.Rating);
         Assert.Equal("Bob's notes", unrelated.Comments);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BulkReadPreservesShelfAndPersonalDataAndReportsMissingBooks(bool shelved)
+    {
+        await using var db = await CreateDatabaseAsync();
+        var (book, alice, bob) = await SeedBookAsync(db);
+        var books = BooksControllerFor("alice");
+        var library = new LibrariesController { ControllerContext = ContextFor("alice") };
+        var originalShelf = alice.ShelveId;
+        if (shelved)
+        {
+            await db.UsersBooks.Where(row => row.UserId == alice.UserId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.Rating, (short?)4));
+        }
+        else
+            await db.UsersBooks.Where(row => row.UserId == alice.UserId).ExecuteDeleteAsync();
+        db.ChangeTracker.Clear();
+
+        var request = new BooksController.BulkReadRequest([book.BookId, book.BookId, book.BookId + 1]);
+        var response = Assert.IsType<OkObjectResult>(await books.MarkReadAsync(db, request, default));
+        var result = Assert.IsType<BooksController.BulkReadResult>(response.Value);
+        Assert.Equal(1, result.Succeeded);
+        Assert.Equal([book.BookId + 1], result.MissingBookIds);
+        var personal = await db.UsersBooks.Include(row => row.Shelve).SingleAsync(row => row.UserId == alice.UserId);
+        Assert.Equal(BookReadingStatus.Read, personal.ReadingStatus);
+        Assert.NotNull(personal.ReadingTimestamp);
+        Assert.Equal(shelved ? originalShelf : 0, personal.ShelveId);
+        Assert.Equal(shelved ? (short?)4 : null, personal.Rating);
+        Assert.Equal(shelved ? alice.Comments : null, personal.Comments);
+        Assert.Equal(shelved ? 0 : 1, (await library.UnshelvedBooksAsync(db, default)).Length);
+
+        Assert.IsType<OkObjectResult>(await books.MarkReadAsync(db, request, default));
+        Assert.Equal(personal.ReadingTimestamp, (await db.UsersBooks.SingleAsync(row => row.UserId == alice.UserId)).ReadingTimestamp);
+        Assert.Equal(BookReadingStatus.Unread, (await db.UsersBooks.SingleAsync(row => row.UserId == bob.UserId)).ReadingStatus);
+    }
+
+    [Fact]
+    public async Task BulkMoveIsAtomicAndOnlyUpdatesTheCurrentReadersShelves()
+    {
+        await using var db = await CreateDatabaseAsync();
+        var (first, alice, bob) = await SeedBookAsync(db);
+        var second = new Book { Isbn = "9780140328752", Title = "Second", Search = "second", CreatedBy = "test", ModifiedBy = "test" };
+        var source = await db.Shelves.AsTracking().SingleAsync(shelf => shelf.UserId == alice.UserId && shelf.ShelveId == 1);
+        db.UsersBooks.Add(new UserBook { Book = second, UserId = alice.UserId, ShelveId = source.ShelveId,
+            Shelve = source, ReadingStatus = BookReadingStatus.Read, Rating = 4 });
+        db.Shelves.Add(new Shelve { UserId = alice.UserId, ShelveId = 2, ShelveName = "Fiction", ShelveSearch = "fiction" });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+        var controller = new LibrariesController { ControllerContext = ContextFor("alice") };
+
+        Assert.IsType<NotFoundResult>(await controller.MoveBooksAsync(db, "alice shelf", new("bob shelf", [first.BookId]), default));
+        var conflict = Assert.IsType<ObjectResult>(await controller.MoveBooksAsync(
+            db, "alice shelf", new("Fiction", [first.BookId, second.BookId + 1]), default));
+        Assert.Equal(409, conflict.StatusCode);
+        Assert.All(await db.UsersBooks.AsNoTracking().Include(row => row.Shelve).ToArrayAsync(), row => Assert.Equal(1, row.Shelve.ShelveId));
+
+        int[] ids = [first.BookId, second.BookId];
+        Assert.IsType<NoContentResult>(await controller.MoveBooksAsync(db, "alice shelf", new("Fiction", ids), default));
+        Assert.IsType<NoContentResult>(await controller.MoveBooksAsync(db, "alice shelf", new("Fiction", ids), default));
+        var records = await db.UsersBooks.AsNoTracking().Include(row => row.Shelve).OrderBy(row => row.BookId).ToArrayAsync();
+        var moved = records.Where(row => row.UserId == alice.UserId).ToArray();
+        Assert.All(moved, row => Assert.Equal(2, row.Shelve.ShelveId));
+        Assert.Equal(alice.Comments, moved[0].Comments);
+        Assert.Equal(BookReadingStatus.Read, moved[1].ReadingStatus);
+        Assert.Equal((short)4, moved[1].Rating);
+        Assert.Equal(1, Assert.Single(records, row => row.UserId == bob.UserId).Shelve.ShelveId);
+
+        Assert.IsType<NoContentResult>(await controller.MoveBooksAsync(db, "Fiction", new("alice shelf", ids), default));
+        Assert.All(await db.UsersBooks.AsNoTracking().Include(row => row.Shelve).ToArrayAsync(), row => Assert.Equal(1, row.Shelve.ShelveId));
+    }
+
+    [Fact]
+    public async Task AssignsBooksUnshelvedForThisReaderAndUndoesOnlyUntouchedAssignments()
+    {
+        await using var db = await CreateDatabaseAsync();
+        var (book, alice, bob) = await SeedBookAsync(db);
+        var controller = new LibrariesController { ControllerContext = ContextFor("alice") };
+        await db.UsersBooks.Where(row => row.UserId == alice.UserId).ExecuteDeleteAsync();
+        Assert.Equal(book.BookId, Assert.Single(await controller.UnshelvedBooksAsync(db, default)).Id);
+        Assert.IsType<NotFoundResult>(await controller.AssignUnshelvedAsync(db, new("bob shelf", [book.BookId]), default));
+
+        Assert.Equal(409, Assert.IsType<ObjectResult>(await controller.AssignUnshelvedAsync(
+            db, new("alice shelf", [book.BookId, book.BookId + 1]), default)).StatusCode);
+        Assert.Single(await controller.UnshelvedBooksAsync(db, default));
+
+        Assert.IsType<OkObjectResult>(await controller.AssignUnshelvedAsync(db, new("alice shelf", [book.BookId]), default));
+        Assert.Empty(await controller.UnshelvedBooksAsync(db, default));
+        var assigned = await db.UsersBooks.SingleAsync(row => row.UserId == alice.UserId);
+        var undo = new LibrariesController.UndoShelfAssignmentRequest([book.BookId], assigned.ModifiedOn!.Value);
+        Assert.IsType<NoContentResult>(await controller.UndoAssignmentAsync(db, "alice shelf", undo, default));
+        Assert.Single(await controller.UnshelvedBooksAsync(db, default));
+
+        Assert.IsType<OkObjectResult>(await controller.AssignUnshelvedAsync(db, new("alice shelf", [book.BookId]), default));
+        assigned = await db.UsersBooks.AsTracking().SingleAsync(row => row.UserId == alice.UserId);
+        assigned.Comments = "Keep this note";
+        await db.SaveChangesAsync();
+        undo = undo with { AssignedAt = assigned.ModifiedOn!.Value };
+        Assert.Equal(409, Assert.IsType<ObjectResult>(await controller.UndoAssignmentAsync(
+            db, "alice shelf", undo, default)).StatusCode);
+        Assert.Equal("Keep this note", (await db.UsersBooks.SingleAsync(row => row.UserId == alice.UserId)).Comments);
+        Assert.Equal(bob.Comments, (await db.UsersBooks.SingleAsync(row => row.UserId == bob.UserId)).Comments);
     }
 
     [Fact]
@@ -192,7 +305,9 @@ public class CatalogueTests
         var (book, alice, _) = await SeedBookAsync(db);
         var storedBook = await db.Books.Include(row => row.Authors).SingleAsync();
         storedBook.Title = "Árvore";
-        Assert.Single(storedBook.Authors!).AuthorName = "João Árvore";
+        var author = Assert.Single(storedBook.Authors!);
+        author.AuthorName = "João Árvore";
+        author.PhotoUrl = "https://example.invalid/author.jpg";
         var shelf = await db.Shelves.SingleAsync(row => row.UserId == alice.UserId);
         shelf.ShelveName = "Leituras Árvore";
         db.BookSeries.Add(new BookSeries { Name = "Árvore Collection" });
@@ -205,6 +320,8 @@ public class CatalogueTests
 
         Assert.Equal(new[] { "Author", "Book", "Collection", "Series", "Shelve" }, matches.Select(item => item.Area).Order());
         Assert.Equal($"/api/books/{book.BookId}/cover", Assert.Single(matches, item => item.Area == "Book").ImagePath);
+
+        Assert.Equal(author.PhotoUrl, Assert.Single(matches, item => item.Area == "Author").PhotoUrl);
 
         var byIsbn = Assert.IsType<OkObjectResult>(await controller.SearchAsync(db, book.Isbn, default));
         Assert.Equal(book.BookId.ToString(), Assert.Single(Assert.IsAssignableFrom<IEnumerable<SearchController.SearchResultItem>>(byIsbn.Value)).Id);
@@ -483,7 +600,10 @@ public class CatalogueTests
         var cover = Assert.IsType<FileContentResult>(await controller.CoverAsync(db, book.BookId, default));
         Assert.Equal("image/png", cover.ContentType);
         Assert.Equal(new byte[] { 1 }, cover.FileContents);
-        Assert.IsType<NotFoundResult>(await controller.CoverAsync(db, newer.BookId, default));
+        var placeholder = Assert.IsType<FileContentResult>(await controller.CoverAsync(db, newer.BookId, default));
+        Assert.Equal("image/png", placeholder.ContentType);
+        Assert.True(placeholder.FileContents.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71 }));
+        Assert.IsType<NotFoundResult>(await controller.CoverAsync(db, -1, default));
     }
 
     [Fact]

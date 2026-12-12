@@ -212,6 +212,9 @@
         },
         "acceptEditionReference": {
           "type": "boolean"
+        },
+        "allowInvertedCredit": {
+          "type": "boolean"
         }
       },
       "required": [

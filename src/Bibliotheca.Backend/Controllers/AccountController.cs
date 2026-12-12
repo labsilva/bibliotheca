@@ -283,5 +283,7 @@ public class AccountController : Controller
         bool? ShowReadingBooks, [Range(4, 32)] int? ReadingBooksCount,
         bool? ShowUnreadBooks, [Range(4, 32)] int? UnreadBooksCount,
         bool? ShowReadBooks, [Range(4, 32)] int? ReadBooksCount,
-        bool? ShowShelves);
+        bool? ShowShelves,
+        bool? ShowRandomBook = null, bool? ShowGenreMap = null, bool? ShowAuthorJourney = null,
+        bool? ShowReadingReview = null, bool? ShowLibraryConstellation = null);
 }

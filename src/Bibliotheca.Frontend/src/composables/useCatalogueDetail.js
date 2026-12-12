@@ -14,12 +14,13 @@ export function useCatalogueDetail(pathFor, {
 } = {}) {
   const route = useRoute()
   const detail = ref(emptyDetail)
+  const routeValue = typeof param === 'function' ? param : () => route.params[param]
   const hasDetail = idField !== null
   if (hasDetail) {
     const state = usePagedBooks(
-      () => pathFor(route.params[param]),
+      () => pathFor(routeValue()),
       {
-        enabled: () => Boolean(route.params[param]),
+        enabled: () => Boolean(routeValue()),
         onContextChange: () => { detail.value = emptyDetail },
         selectPage(data, append) {
           if (!append) detail.value = mapDetail(data)
@@ -37,7 +38,7 @@ export function useCatalogueDetail(pathFor, {
   const books = ref([])
   const loading = ref(false)
   const error = ref(null)
-  watch([() => route.params[param], catalogueAccount], async ([value, account], _, onCleanup) => {
+  watch([routeValue, catalogueAccount], async ([value, account], _, onCleanup) => {
     detail.value = emptyDetail
     books.value = []
     error.value = null
@@ -46,7 +47,7 @@ export function useCatalogueDetail(pathFor, {
 
     const request = new AbortController()
     onCleanup(() => request.abort())
-    const isCurrent = () => !request.signal.aborted && route.params[param] === value
+    const isCurrent = () => !request.signal.aborted && routeValue() === value
       && catalogueAccount.value === account
 
     try {

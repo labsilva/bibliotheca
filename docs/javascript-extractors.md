@@ -120,6 +120,41 @@ ID before and after the restart and verify an ISBN lookup and cover import.
 Restore the previous script and restart to roll back. To return to the
 previous configuration, set `Extractors__Providers__bertrand__Enabled=false` and restart the API.
 
+## Sítio do Livro
+
+The bundled `sitiodolivro` package checks the ISBN-13 in the technical details
+on `old.sitiodolivro.pt` before returning metadata or downloading a cover.
+It can also follow verified author credits to biographies and portraits.
+It requires no credentials. For custom installations, copy the complete
+`extractors/sitiodolivro` package and restart the API. To disable it, set
+`Extractors__Providers__sitiodolivro__Enabled=false` and restart the API.
+
+```sh
+dotnet Bibliotheca.Backend.dll extractors check sitiodolivro metadata --isbn 9789896370923
+dotnet Bibliotheca.Backend.dll extractors check sitiodolivro cover --isbn 9789896370923
+dotnet Bibliotheca.Backend.dll extractors check sitiodolivro authorBiography --name "Margaret Doody" --isbn 9789896370923
+```
+
+## Biblio.pt
+
+The bundled `biblio` package submits the ISBN-13 through the Biblio.pt homepage
+search form and verifies the returned edition before extracting metadata or a
+cover. It also follows verified author credits from matching listings to biographies
+when available. It requires no credentials. Cover images may be stock photos.
+If you restrict resource origins, allow `https://d3525k1ryd2155.cloudfront.net`
+in addition to `https://biblio.pt`.
+
+Use an API build that supports the manifest’s `allowInvertedCredit` option.
+For a custom installation, copy the complete `extractors/biblio` package and
+restart the API. To roll back, restore the previous package or set
+`Extractors__Providers__biblio__Enabled=false` and restart the API.
+
+```sh
+dotnet Bibliotheca.Backend.dll extractors check biblio metadata --isbn 9780708860731
+dotnet Bibliotheca.Backend.dll extractors check biblio cover --isbn 9780708860731
+dotnet Bibliotheca.Backend.dll extractors check biblio authorBiography --name "Anne Rice" --isbn 9780708860731
+```
+
 ## AbeBooks
 
 The bundled `abebooks` package looks up metadata and covers by ISBN-13.
@@ -297,6 +332,24 @@ with the same provider, operation, runtime and outcome dimensions. Attach a
 The backend logs retain the completion events according to the existing log
 rotation configuration.
 
+
+The Compose browser services emit JSON logs for readiness, unexpected Chromium
+exits, control relay failures and outbound proxy failures. Follow the logs
+with timestamps while retrying an extraction:
+
+```sh
+docker compose -f docker-compose.app.yml logs -f --timestamps browser-control playwright browser-egress
+```
+
+`relay_idle_timeout` reports that the API-to-browser connection had no traffic.
+`proxy_connect_timeout` identifies where the outbound connection stalled
+(`dns` or `tcp`). Set `PLAYWRIGHT_NETWORK_DEBUG=1` in the Compose environment
+and recreate the browser control and egress services to also log successful
+connections and normal relay disconnects. A refused HTTPS tunnel reports
+`targetOrigin` with its host and any non-default port. Chromium policy
+rejections include the destination origin and path at Debug level for
+`Bibliotheca.Backend.Extractors.ExtractorRuntime`. Destination diagnostics
+omit query strings, fragments, request headers and credentials.
 
 In Development, set `Playwright__CaptureScreenshotsOnFailure=true` to save a
 PNG of the current browser viewport when an extraction throws. The default

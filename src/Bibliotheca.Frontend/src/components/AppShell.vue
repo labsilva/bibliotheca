@@ -110,6 +110,10 @@ onMounted(() => {
     }
 }
 
+@media (max-width: 768px) {
+  .topbar { padding-inline: 9px; }
+}
+
 @media (max-width: 960px){
   .app{
     grid-template-columns: 1fr;

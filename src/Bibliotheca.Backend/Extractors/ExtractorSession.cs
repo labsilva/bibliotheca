@@ -113,10 +113,10 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
             (from, to, document) => !(cover && document) && from != coverRequest &&
                 ExtractorDefinition.Allows(to, document ? manifest.NavigationOrigins : manifest.ResourceOrigins),
             url => url == coverRequest ? policy.CoverBytes : policy.ResponseBytes,
-            requestGate, FailClosed, (error, main) =>
+            requestGate, FailClosed, (error, main, destination) =>
             {
-                logger?.LogDebug("Extractor {ExtractorId} {Operation} blocked a browser request: {Reason}",
-                    manifest.Id, operation, error.Message);
+                logger?.LogDebug("Extractor {ExtractorId} {Operation} blocked a browser request to {Destination}: {Reason}",
+                    manifest.Id, operation, DiagnosticAddress(destination), error.Message);
                 if (main) Volatile.Write(ref networkFailure, error);
             }, token);
 
@@ -154,8 +154,8 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
             {
                 if (main || cover)
                     Volatile.Write(ref networkFailure, new InvalidDataException("Extractor request is outside its browser policy."));
-                logger?.LogDebug("Extractor {ExtractorId} {Operation} blocked {ResourceType} request to {Host}",
-                    manifest.Id, operation, request.ResourceType, url?.IdnHost);
+                logger?.LogDebug("Extractor {ExtractorId} {Operation} blocked {ResourceType} request to {Destination}",
+                    manifest.Id, operation, request.ResourceType, DiagnosticAddress(url));
                 await route.AbortAsync();
                 return;
             }
@@ -232,8 +232,8 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
             if (!Uri.TryCreate(request.Url, UriKind.Absolute, out var url) || !ExtractorDefinition.Allows(url, origins) ||
                 (coverNavigation && url != coverRequest))
             {
-                logger?.LogDebug("Extractor {ExtractorId} {Operation} blocked {ResourceType} origin {Host}",
-                    manifest.Id, operation, request.ResourceType, url?.IdnHost);
+                logger?.LogDebug("Extractor {ExtractorId} {Operation} blocked {ResourceType} destination {Destination}",
+                    manifest.Id, operation, request.ResourceType, DiagnosticAddress(url));
                 await route.AbortAsync();
                 return;
             }
@@ -513,6 +513,13 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
         }
     }
 
+    private static string? DiagnosticAddress(Uri? address)
+    {
+        if (address?.Scheme is not ("http" or "https")) return null;
+        var safe = address.GetComponents(UriComponents.SchemeAndServer | UriComponents.Path, UriFormat.UriEscaped);
+        return safe[..Math.Min(safe.Length, 512)];
+    }
+
     private bool AllowsNavigation(Uri uri) => ExtractorDefinition.Allows(uri, manifest.NavigationOrigins);
 
     private async Task<string> NavigateAsync(Uri destination)
@@ -564,11 +571,27 @@ internal sealed class ExtractorSession(IBrowserContext context, IPage page, Http
                 .EvaluateAllAsync<string[]>("elements => elements.slice(0, 16).map(element => element.textContent.slice(0, 32768))");
             links = links.Concat(blocks.SelectMany(AuthorUrls)).ToArray();
         }
-        if (!links.Any(link => AuthorBiographyResult.Normalize(link[1]) == expected &&
+        if (!links.Any(link => CreditMatches(link[1]) &&
             Uri.TryCreate(edition, link[0], out var actual) &&
             AuthorBiographyResult.SameProfile(policy, profile, actual))) return false;
         AuthorEvidence.TryAdd((edition, profile, expected), 0);
         return true;
+
+        bool CreditMatches(string credit)
+        {
+            if (AuthorBiographyResult.Normalize(credit) == expected) return true;
+            if (policy?.AllowInvertedCredit != true) return false;
+            return AuthorBiographyResult.Normalize(InvertCredit(credit)) ==
+                AuthorBiographyResult.Normalize(InvertCredit(name));
+        }
+
+        static string InvertCredit(string credit)
+        {
+            var parts = credit.Split(',');
+            return parts.Length == 2 && parts.All(part => !string.IsNullOrWhiteSpace(part))
+                ? parts[1] + " " + parts[0]
+                : credit;
+        }
     }
 
     private static IReadOnlyList<string[]> AuthorUrls(string block)

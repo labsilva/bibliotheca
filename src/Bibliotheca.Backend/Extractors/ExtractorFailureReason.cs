@@ -5,10 +5,12 @@ internal static class ExtractorFailureReason
     internal const string RedirectBlocked = "Extractor blocked a redirect outside its request policy.";
     internal const string RedirectLimit = "Extractor exceeded its redirect limit.";
     internal const string InvalidRedirect = "Extractor response contains an invalid redirect destination.";
+    internal const string UpstreamChallenge = "Upstream requires browser verification.";
     internal const string InvalidEditionIsbn = "Extractor returned an invalid edition ISBN.";
 
     internal static string Describe(Exception error) => error switch
     {
+        InvalidDataException { Message: UpstreamChallenge } => UpstreamChallenge,
         HttpRequestException { StatusCode: { } status } => $"Upstream returned HTTP {(int)status}",
         HttpRequestException => "Could not reach the upstream service",
         TimeoutException => "Extractor timed out",
@@ -24,6 +26,7 @@ internal static class ExtractorFailureReason
                 "Extractor request is outside its browser policy." => "origin_blocked",
             InvalidRedirect => "invalid_redirect",
             RedirectLimit => "redirect_limit",
+            UpstreamChallenge => "upstream_challenge",
             "Extractor response exceeds its size limit." => "response_size_limit",
             "Extractor output is missing or exceeds its size limit." => "invalid_or_oversized_output",
             "Extractor exceeded its network request budget." => "request_budget_exhausted",

@@ -5,9 +5,11 @@
       @click="isOpen = !isOpen"
       :aria-expanded="isOpen ? 'true' : 'false'"
       aria-haspopup="menu"
+      type="button"
+      aria-label="Profile"
       title="Profile"
     >
-      <span class="avatar" aria-hidden="true"><font-awesome-icon icon="fa-regular fa-id-badge" size="l" /></span>
+      <span class="avatar" aria-hidden="true"><font-awesome-icon :icon="faCircleUser" /></span>
     </button>
 
     <transition name="fade">
@@ -20,7 +22,9 @@
         <div class="profile-item name" role="menuitem" tabindex="-1">
           {{ userName || 'Utilizador' }}
         </div>
-        <a class="profile-item" :href="scalarUrl" target="_blank">Scalar</a>
+        <RouterLink class="profile-item settings-item" role="menuitem" :to="{ name: 'settings' }" @click="isOpen = false">
+          <font-awesome-icon icon="fa-solid fa-gear" aria-hidden="true" /> Settings
+        </RouterLink>
         <button
           class="profile-item logout"
           role="menuitem"
@@ -35,14 +39,13 @@
 
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { faCircleUser } from '@fortawesome/free-solid-svg-icons'
 import { getUser, logout } from '@/auth/oidc'
-import { getApiBase } from '@/lib/getApiBase'
 
 const isOpen = ref(false)
 const profileWrap = ref(null)
 const userName = ref(null)
 
-const scalarUrl = ref(getApiBase() + "/scalar");
 
 async function loadUserName() {
     const currentUser = await getUser()
@@ -72,47 +75,20 @@ onBeforeUnmount(() => {
 
 
 <style scoped>
-.topbar-actions {
-  display: flex;
-  align-items: center;
-  gap: .5rem;
-}
-
-.profile {
-  position: relative;
-}
-
+.profile { position: relative; }
 .profile-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: .5rem;
-      /* border: 1px solid rgba(0,0,0,.1); */
-  /* background: #fff; */
-  padding: .4rem .6rem;
-  border-radius: .5rem;
-  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: var(--sub);
+  background: transparent;
 }
-
-.profile-btn:hover {
-  color: var(--accent-color, #007bff);
-}
-
-.profile-btn:focus {
-  outline: 2px solid #6aa0ff;
-  outline-offset: 2px;
-}
-
-.avatar {
-  display: inline-flex;
-  width: 1.2rem;
-  height: 1.2rem;
-  justify-content: center;
-  align-items: center;
-}
-
-/* .icon{border:1px solid var(--line); border-radius:10px; padding:8px; width:38px; height:38px; display:inline-flex; align-items:center; justify-content:center}
-.icon.on{outline:2px solid #374151}
-.icon.brand{outline-color: var(--brand)} */
+.profile-btn:hover, .profile-btn[aria-expanded="true"] { color: var(--brand-glow); background: var(--brand-hover); }
+.profile-btn:focus-visible { outline: 2px solid var(--brand-glow); outline-offset: 2px; }
 
 .profile-menu {
   position: absolute;
@@ -141,17 +117,13 @@ onBeforeUnmount(() => {
   font-size: .95rem;
 }
 
-a.profile-item {
-  border:1px solid var(--line);
-  color:var(--text);
-  align-items:center;
-  cursor:pointer;
-}
+.settings-item { display: flex; align-items: center; gap: .5rem; color: var(--text); }
+.settings-item:hover, .settings-item:focus-visible { background: var(--brand-hover); }
 
 .profile-item.name {
   font-weight: 600;
   cursor: default;
-  color: #333;
+  color: var(--text);
 }
 
 .profile-item.logout {

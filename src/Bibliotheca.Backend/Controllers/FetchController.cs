@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Bibliotheca.Backend.Jobs;
+using Bibliotheca.Backend.Data;
 using Bibliotheca.Backend.Fetchers;
 using Bibliotheca.Backend.Options;
 using Bibliotheca.Backend.Services;
@@ -45,7 +46,8 @@ public class FetchController : Controller
         [FromServices] BookImportQueue bookImportQueue,
         ProcessIsbnsBody request,
         CancellationToken cancellationToken)
-        => bookImportQueue.SubmitAsync(User.GetUsername(), request.Isbns, cancellationToken, request.ShelfId, request.BatchId);
+        => bookImportQueue.SubmitAsync(User.GetUsername(), request.Isbns, cancellationToken, request.ShelfId, request.BatchId,
+            initialReadingStatus: request.InitialReadingStatus);
 
     /// <summary>ISBNs to queue and an optional destination shelf owned by the caller.</summary>
     public sealed record ProcessIsbnsBody
@@ -55,6 +57,7 @@ public class FetchController : Controller
         [Range(1, int.MaxValue)]
         public int? ShelfId { get; init; }
         public Guid? BatchId { get; init; }
+        public BookReadingStatus? InitialReadingStatus { get; init; }
     }
 
     [HttpPost]

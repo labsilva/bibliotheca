@@ -8,6 +8,11 @@ export const defaultSettings = {
     unreadBooksCount: 10,
     showReadBooks: true,
     readBooksCount: 10,
-    showShelves: true
+    showShelves: true,
+    showRandomBook: true,
+    showGenreMap: true,
+    showAuthorJourney: true,
+    showReadingReview: true,
+    showLibraryConstellation: true
   }
 }

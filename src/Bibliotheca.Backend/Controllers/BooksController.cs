@@ -48,7 +48,7 @@ public class BooksController : Controller
                 book.Authors.Any(author => author.AuthorName.Contains(term)));
         }
         if (list == "unshelved")
-            query = query.Where(book => !book.Users.Any());
+            query = query.Where(book => !book.Users.Any(row => row.User.Name == username && row.Shelve != null));
 
         var readingStatus = list == "read" ? BookReadingStatus.Read : BookReadingStatus.Reading;
         if (personal)
@@ -118,7 +118,7 @@ public class BooksController : Controller
                 .Where(row => row.BookId == id && row.User.Name == username)
                 .Select(row => new ReaderBookDetails(row.BookId, row.ReadingStatus, row.ReadingTimestamp,
                     row.Rating, row.Comments, row.Favorite, row.AddedToFavoritesAt, row.ModifiedOn,
-                    new ShelfDetails(row.ShelveId, row.Shelve.ShelveName)))
+                    row.Shelve == null ? null : new ShelfDetails(row.ShelveId, row.Shelve.ShelveName)))
                 .FirstOrDefaultAsync(cancellationToken);
 
             shelves = await dbContext.Shelves.AsNoTracking()
@@ -129,7 +129,7 @@ public class BooksController : Controller
         }
 
         var book = new CatalogueBookDetail(data.BookId, data.Isbn, data.Title, data.Subtitle, data.PublishedOn,
-            data.ModifiedOn, data.AdditionalData,
+            data.ModifiedOn, data.AdditionalData, data.HasManualCover,
             data.Authors?.Select(row => new BookAuthorDetail(row.AuthorId, row.AuthorName, row.PhotoUrl)).ToArray() ?? [],
             data.Genres?.Select(row => new BookGenreDetail(row.BookGenreId, row.Genre)).ToArray() ?? [],
             data.Tags.Select(row => new BookTagDetail(row.TagId, row.Tag)).ToArray(),
@@ -147,11 +147,11 @@ public class BooksController : Controller
         ShelfDetails[] Shelves, DateOnly? ReadingDate, bool CanManage);
 
     public sealed record CatalogueBookDetail(int BookId, string Isbn, string Title, string? Subtitle, DateTime? PublishedOn, DateTime ModifiedOn,
-        Dictionary<string, object>? AdditionalData, BookAuthorDetail[] Authors, BookGenreDetail[] Genres, BookTagDetail[] Tags,
+        Dictionary<string, object>? AdditionalData, bool HasManualCover, BookAuthorDetail[] Authors, BookGenreDetail[] Genres, BookTagDetail[] Tags,
         BookLinkDetail[] ExternalLinks, PublisherDetail? Publisher, CollectionDetail? Collection, SeriesDetail? Series);
 
     public sealed record ReaderBookDetails(int BookId, BookReadingStatus ReadingStatus, DateTime? ReadingTimestamp,
-        short? Rating, string? Comments, bool Favorite, DateTime? AddedToFavoritesAt, DateTime? ModifiedOn, ShelfDetails Shelve);
+        short? Rating, string? Comments, bool Favorite, DateTime? AddedToFavoritesAt, DateTime? ModifiedOn, ShelfDetails? Shelve);
 
     public sealed record ShelfDetails(int ShelveId, string ShelveName);
     public sealed record BookAuthorDetail(int AuthorId, string AuthorName, string? PhotoUrl);
@@ -198,20 +198,31 @@ public class BooksController : Controller
         int id,
         CancellationToken cancellationToken)
     {
-        var cover = await dbContext.Books.AsNoTracking().Where(book => book.BookId == id)
-            .Select(book => book.BookCover).FirstOrDefaultAsync(cancellationToken);
-        if (cover is null || cover.Cover is not { Length: > 0 } || string.IsNullOrWhiteSpace(cover.MimeType))
+        var book = await dbContext.Books.AsNoTracking().Where(book => book.BookId == id)
+            .Select(book => new { book.BookCover }).FirstOrDefaultAsync(cancellationToken);
+        if (book is null)
             return NotFound();
 
+        var cover = book.BookCover;
+        var placeholder = cover is null || cover.Cover is not { Length: > 0 } || string.IsNullOrWhiteSpace(cover.MimeType);
+        var (bytes, mimeType) = placeholder ? (PlaceholderCover.Value, "image/png") : (cover!.Cover, cover.MimeType);
         var seconds = Math.Clamp(_configuration?.GetValue<int?>("CoverCache:MaxAgeSeconds") ?? 86400, 0, 31536000);
-        Response.Headers.CacheControl = $"public, max-age={seconds}";
+        Response.Headers.CacheControl = placeholder ? "public, no-cache" : $"public, max-age={seconds}";
         using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
-        hash.AppendData(System.Text.Encoding.UTF8.GetBytes(cover.MimeType));
-        hash.AppendData(cover.Cover);
+        hash.AppendData(System.Text.Encoding.UTF8.GetBytes(mimeType));
+        hash.AppendData(bytes);
         var etag = new Microsoft.Net.Http.Headers.EntityTagHeaderValue(
             '"' + Convert.ToHexString(hash.GetHashAndReset()) + '"');
-        return File(cover.Cover, cover.MimeType, lastModified: null, entityTag: etag);
+        return File(bytes, mimeType, lastModified: null, entityTag: etag);
     }
+
+    private static readonly Lazy<byte[]> PlaceholderCover = new(() =>
+    {
+        using var image = typeof(BooksController).Assembly.GetManifestResourceStream("Bibliotheca.PlaceholderCover")!;
+        using var buffer = new MemoryStream();
+        image.CopyTo(buffer);
+        return buffer.ToArray();
+    });
 
     private const int MaxCoverBytes = 5 * 1024 * 1024;
 
@@ -246,8 +257,29 @@ public class BooksController : Controller
         book.BookCover ??= new BookCover();
         book.BookCover.Cover = bytes;
         book.BookCover.MimeType = mimeType;
+        book.HasManualCover = true;
         dbContext.RemoveRange(book.ExternalLinks.Where(link => link.Notes == "Book cover"));
         book.ModifiedOn = DateTime.UtcNow;
+        book.ModifiedBy = User.GetUsername();
+        await dbContext.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
+
+    /// <summary>Allows future catalogue refreshes to replace the current cover.</summary>
+    [HttpDelete("{id}/cover/manual")]
+    [Authorize(Policy = CataloguePolicies.Manage)]
+    public async Task<IActionResult> RestoreAutomaticCoverAsync(
+        [FromServices] BibliothecaDbContext dbContext,
+        int id,
+        CancellationToken cancellationToken)
+    {
+        var book = await dbContext.Books.AsTracking().SingleOrDefaultAsync(row => row.BookId == id, cancellationToken);
+        if (book is null)
+            return NotFound();
+        if (!book.HasManualCover)
+            return NoContent();
+
+        book.HasManualCover = false;
         book.ModifiedBy = User.GetUsername();
         await dbContext.SaveChangesAsync(cancellationToken);
         return NoContent();
@@ -327,7 +359,10 @@ public class BooksController : Controller
         }
 
         var now = DateTime.Now;
-        ub.ReadingStatus = Enum.Parse<BookReadingStatus>(body.Status);
+        var status = Enum.Parse<BookReadingStatus>(body.Status);
+        if (status != ub.ReadingStatus)
+            ub.ReadingStartedAtUtc = status == BookReadingStatus.Reading ? DateTime.UtcNow : null;
+        ub.ReadingStatus = status;
         ub.ModifiedOn = now;
         ub.ReadingTimestamp = ub.ReadingStatus == BookReadingStatus.Read
             ? body.ReadingDate?.ToDateTime(TimeOnly.MinValue) ?? now
@@ -335,6 +370,52 @@ public class BooksController : Controller
         await dbContext.SaveChangesAsync(cancellationToken);
         return Ok();
     }
+
+    /// <summary>Marks catalogue books as read for the caller and reports missing IDs.</summary>
+    [HttpPut("reading-status/read")]
+    [Authorize]
+    [RequestSizeLimit(256 * 1024)]
+    [ProducesResponseType<BulkReadResult>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> MarkReadAsync(
+        [FromServices] BibliothecaDbContext database, BulkReadRequest request, CancellationToken token)
+    {
+        if (request.BookIds is not { Length: > 0 } || request.BookIds.Any(id => id <= 0))
+            return BadRequest("Select at least one valid book.");
+
+        var owner = User.GetUsername();
+        var ids = request.BookIds.Distinct().ToArray();
+        await using var transaction = await database.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.Serializable, token);
+        var userId = await database.Users.Where(user => user.Name == owner)
+            .Select(user => user.Id).SingleAsync(token);
+        var found = await database.Books.Where(book => ids.Contains(book.BookId))
+            .Select(book => book.BookId).ToArrayAsync(token);
+        var personal = await database.UsersBooks.AsTracking()
+            .Where(row => row.UserId == userId && found.Contains(row.BookId))
+            .ToDictionaryAsync(row => row.BookId, token);
+        var now = DateTime.Now;
+        foreach (var id in found)
+        {
+            if (!personal.TryGetValue(id, out var row))
+            {
+                row = new UserBook { UserId = userId, BookId = id, ReadingStatus = BookReadingStatus.Unread };
+                database.UsersBooks.Add(row);
+            }
+            if (row.ReadingStatus == BookReadingStatus.Read)
+                continue;
+
+            row.ReadingStatus = BookReadingStatus.Read;
+            row.ReadingStartedAtUtc = null;
+            row.ReadingTimestamp = now;
+            row.ModifiedOn = now;
+        }
+        await database.SaveChangesAsync(token);
+        await transaction.CommitAsync(token);
+        return Ok(new BulkReadResult(found.Length, ids.Except(found).ToArray()));
+    }
+
+    public sealed record BulkReadRequest(int[] BookIds);
+    public sealed record BulkReadResult(int Succeeded, int[] MissingBookIds);
 
     /// <summary>A personal reading status and, for a completed book, an optional calendar date.</summary>
     public sealed record UpdateStatusBody
@@ -491,8 +572,10 @@ public class BooksController : Controller
     public Task<IActionResult> FetchAsync(
         [FromServices] BookImportQueue bookImportQueue,
         string isbn,
-        CancellationToken cancellationToken)
-        => bookImportQueue.SubmitAsync(User.GetUsername(), [isbn], cancellationToken);
+        CancellationToken cancellationToken,
+        BookReadingStatus? initialReadingStatus = null)
+        => bookImportQueue.SubmitAsync(User.GetUsername(), [isbn], cancellationToken,
+            initialReadingStatus: initialReadingStatus);
 
     [HttpDelete]
     [Route("{id}")]

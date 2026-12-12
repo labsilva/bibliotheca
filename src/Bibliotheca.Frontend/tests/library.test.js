@@ -75,7 +75,7 @@ it('loads personal reading lists and lets the reader open a shelf with a special
   expect(wrapper.get('h1').text()).toBe('Empty')
   expect(wrapper.text()).toContain('No books found.')
 
-  await wrapper.get('header button').trigger('click')
+  await wrapper.get('header a[aria-label="Go back"]').trigger('click')
   await flushPromises()
   expect(router.currentRoute.value.name).toBe('user-library')
 })

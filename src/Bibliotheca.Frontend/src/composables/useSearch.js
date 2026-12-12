@@ -35,6 +35,7 @@ export function useSearch() {
         id: item.id,
         title: item.title,
         isbn: item.isbn,
+        photoUrl: item.photoUrl,
         imagePath: item.imagePath ? base + item.imagePath : '',
       }))
     } catch (err) {

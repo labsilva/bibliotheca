@@ -11,6 +11,11 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 vi.mock('@/lib/http.js', () => ({ default: { get: vi.fn(), post: vi.fn() } }))
 vi.mock('@/lib/getApiBase', () => ({ getApiBase: () => '/backend' }))
 enableAutoUnmount(afterEach)
+beforeEach(() => {
+  api.get.mockReset()
+  api.post.mockReset()
+  push.mockReset()
+})
 
 describe('global search', () => {
   beforeEach(() => vi.useFakeTimers())
@@ -23,7 +28,7 @@ describe('global search', () => {
     api.get.mockResolvedValueOnce({ data: [
       { area: 'Book', id: '42', title: 'Matilda & friends', imagePath: '/api/books/42/cover' },
       { area: 'Author', id: '3', title: 'Roald Dahl', imagePath: '/author.png' },
-    ] }).mockResolvedValueOnce({ data: [] })
+    ] })
     const wrapper = mount(SearchBox, { global: { stubs: ['font-awesome-icon'] } })
     const input = wrapper.get('input')
 
@@ -50,7 +55,7 @@ describe('global search', () => {
     expect(input.element.value).toBe('')
     expect(wrapper.find('[role="listbox"]').exists()).toBe(false)
     await vi.advanceTimersByTimeAsync(250)
-    expect(api.get).toHaveBeenCalledTimes(2)
+    expect(api.get).toHaveBeenCalledTimes(1)
   })
 
   it('ignores stale responses without hiding the current loading state', async () => {
@@ -100,7 +105,7 @@ describe('global search', () => {
 describe('external edition search', () => {
   it('shows why the search is unavailable when no provider is active', async () => {
     api.get.mockResolvedValueOnce({ data: { items: [], failedProviders: [], noActiveProviders: true } })
-    const wrapper = mount(ExternalEditionSearch)
+    const wrapper = mount(ExternalEditionSearch, { global: { stubs: ['RouterLink'] } })
     await wrapper.get('#external-edition-title').setValue('Matilda')
     await wrapper.get('form').trigger('submit')
     await flushPromises()

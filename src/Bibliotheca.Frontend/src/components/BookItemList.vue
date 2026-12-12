@@ -1,9 +1,12 @@
 <template>
   <CatalogueList search-field="title">
+    <template v-if="$slots.back" #back="slotProps"><slot name="back" v-bind="slotProps" /></template>
+    <template #footer><slot name="footer" /></template>
     <template #actions="slotProps"><slot name="actions" v-bind="slotProps" /></template>
     <template #prelist="slotProps"><slot name="prelist" v-bind="slotProps" /></template>
     <template #row="{ item: s }">
       <div class="row-main">
+        <slot name="row-control" :item="s" />
         <RouterLink :to="{ name: routeName, params: { id: s.id } }">
           <img :src="s.cover" width="45" :alt="getBookTitle(s)" />
         </RouterLink>

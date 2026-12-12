@@ -544,13 +544,13 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
         await using var services = new ServiceCollection().AddLogging().AddOptions()
             .AddSingleton<IConfiguration>(configuration).AddExtractors(configuration, AppContext.BaseDirectory).BuildServiceProvider();
 
-        Assert.Equal(["abebooks", "amazon", "bertrand", "goodreads", "googlebooks", "hardcover", "isbndb", "openlibrary", "wook"],
+        Assert.Equal(["abebooks", "amazon", "bertrand", "biblio", "goodreads", "googlebooks", "hardcover", "isbndb", "openlibrary", "sitiodolivro", "wook"],
             services.GetServices<ExtractorDefinition>().Select(item => item.Manifest.Id).Order(StringComparer.Ordinal));
-        Assert.Equal(["abebooks", "bertrand", "goodreads", "wook"],
+        Assert.Equal(["abebooks", "bertrand", "biblio", "goodreads", "sitiodolivro", "wook"],
             services.GetServices<IBookFetcher>().Cast<JavaScriptExtractorFetcher>().Select(item => item.Id).Order(StringComparer.Ordinal));
-        Assert.Equal(["abebooks", "amazon", "bertrand", "goodreads", "isbndb", "wook"],
+        Assert.Equal(["abebooks", "amazon", "bertrand", "biblio", "goodreads", "isbndb", "sitiodolivro", "wook"],
             services.GetServices<ICoverFetcher>().Cast<JavaScriptExtractorFetcher>().Select(item => item.Id).Order(StringComparer.Ordinal));
-        Assert.Equal(["bertrand", "goodreads", "wook"],
+        Assert.Equal(["bertrand", "biblio", "goodreads", "sitiodolivro", "wook"],
             services.GetServices<IAuthorBiographyLookup>().Select(item => item.Id).Order(StringComparer.Ordinal));
         Assert.Equal(["googleBooks", "hardcover", "openLibrary", "wook"],
             services.GetServices<IExternalEditionProvider>().Select(item => item.Id).Order(StringComparer.Ordinal));
@@ -733,27 +733,34 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal("Favorites", shelves.GetProperty("shelves")[0].GetProperty("shelve").GetString());
 
             const string isbn = "9780140328721";
-            using var upload = new MultipartFormDataContent { { new StringContent(isbn), "file", "isbn.txt" } };
+            using var upload = new MultipartFormDataContent
+            {
+                { new StringContent(isbn), "file", "isbn.txt" },
+                { new StringContent("Read"), "initialReadingStatus" }
+            };
             using var response = await apiClient.PostAsync("/api/library/_upload", upload);
             Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
             var uploadStatus = await WaitForImportAsync(apiClient, response.Headers.Location!);
             Assert.Equal("completed", uploadStatus.Status);
             Assert.Equal(1, uploadStatus.Succeeded);
 
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-            while (true)
-            {
-                var list = await apiClient.GetFromJsonAsync<JsonElement>("/api/books?list=unshelved", deadline.Token);
-                var books = list.GetProperty("items");
-                if (books.GetArrayLength() > 0)
-                {
-                    Assert.Equal("Matilda", books[0].GetProperty("title").GetString());
-                    var bookId = books[0].GetProperty("id").GetInt32();
-                    Assert.Equal(new byte[] { 1, 2, 3 }, await apiClient.GetByteArrayAsync($"/api/books/{bookId}/cover", deadline.Token));
-                    break;
-                }
-                await Task.Delay(100, deadline.Token);
-            }
+            var list = await apiClient.GetFromJsonAsync<JsonElement>("/api/books?list=unshelved");
+            var unshelved = Assert.Single(list.GetProperty("items").EnumerateArray());
+            Assert.Equal("Matilda", unshelved.GetProperty("title").GetString());
+            var bookId = unshelved.GetProperty("id").GetInt32();
+            Assert.Equal(new byte[] { 1, 2, 3 }, await apiClient.GetByteArrayAsync($"/api/books/{bookId}/cover"));
+
+            var personal = await apiClient.GetFromJsonAsync<JsonElement>($"/api/books/{bookId}");
+            Assert.Equal("Read", personal.GetProperty("userBook").GetProperty("readingStatus").GetString());
+            var timestamp = personal.GetProperty("userBook").GetProperty("readingTimestamp").GetString();
+            Assert.NotNull(timestamp);
+
+            using var reimport = await apiClient.PostAsync($"/api/books/fetch?isbn={isbn}&initialReadingStatus=Unread", null);
+            Assert.Equal(HttpStatusCode.Accepted, reimport.StatusCode);
+            Assert.Equal(1, (await WaitForImportAsync(apiClient, reimport.Headers.Location!)).Succeeded);
+            personal = await apiClient.GetFromJsonAsync<JsonElement>($"/api/books/{bookId}");
+            Assert.Equal("Read", personal.GetProperty("userBook").GetProperty("readingStatus").GetString());
+            Assert.Equal(timestamp, personal.GetProperty("userBook").GetProperty("readingTimestamp").GetString());
 
             using var logout = await client.GetAsync(QueryHelpers.AddQueryString("/connect/logout",
                 new Dictionary<string, string?>
@@ -951,6 +958,16 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var persisted = Assert.Single(page!.Items);
             Assert.Equal(failure.Id, persisted.ImportId);
             Assert.Contains("FixtureBookFetcher: No match reported by the extractor", persisted.Reason);
+            const string inbox = "/api/imports/isbn-failures";
+            var outstanding = await client.GetFromJsonAsync<ImportFailurePage>(inbox);
+            var original = Assert.Single(outstanding!.Items);
+            Assert.Equal(1, outstanding.BatchCount);
+            Assert.Equal(batchId, original.BatchId);
+            Assert.Equal(persisted.ImportId, original.ImportId);
+            Assert.NotNull(original.ShelfName);
+            Assert.Equal(1, original.BatchFailureCount);
+            Assert.Empty((await client.GetFromJsonAsync<ImportFailurePage>(inbox + "?batchId=" + Guid.NewGuid()))!.Items);
+
             using var rejectedRetry = await client.PostAsJsonAsync($"/api/imports/{batchId}/retry",
                 new { items = new[] { new { importId = failure.Id, position = 1, isbn = corrected } } });
             Assert.Equal(HttpStatusCode.BadRequest, rejectedRetry.StatusCode);
@@ -962,6 +979,12 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             Assert.Equal(1, completedRetry.Total);
             Assert.Equal(1, completedRetry.Succeeded);
             Assert.Equal(shelfId, completedRetry.ShelfId);
+            Assert.Empty((await client.GetFromJsonAsync<ImportFailurePage>(inbox))!.Items);
+            var resolved = Assert.Single((await client.GetFromJsonAsync<ImportFailurePage>(inbox + "?resolved=true"))!.Items);
+            Assert.Equal(original.ImportId, resolved.ImportId);
+            Assert.Equal(failed, resolved.Isbn);
+            Assert.False(resolved.Retrying);
+
 
             using var scope = factory.Services.CreateScope();
             var database = scope.ServiceProvider.GetRequiredService<BibliothecaDbContext>();
@@ -1165,12 +1188,15 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
                     Assert.Equal(2020, reference.Book.PublishedOn?.Year);
                     using var client = CreateClient(restarted);
                     using var response = await client.GetAsync($"/api/books/{reference.BookId}/cover", deadline.Token);
-                    Assert.Equal(hasCover ? HttpStatusCode.OK : HttpStatusCode.NotFound, response.StatusCode);
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                    Assert.Equal("image/png", response.Content.Headers.ContentType?.MediaType);
+                    var image = await response.Content.ReadAsByteArrayAsync(deadline.Token);
                     if (hasCover)
+                        Assert.Equal(isbn is null ? new byte[] { 4, 5, 6 } : new byte[] { 1, 2, 3 }, image);
+                    else
                     {
-                        Assert.Equal("image/png", response.Content.Headers.ContentType?.MediaType);
-                        Assert.Equal(isbn is null ? new byte[] { 4, 5, 6 } : new byte[] { 1, 2, 3 },
-                            await response.Content.ReadAsByteArrayAsync(deadline.Token));
+                        Assert.True(response.Headers.CacheControl?.NoCache);
+                        Assert.True(image.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71 }));
                     }
                     break;
                 }
@@ -1311,6 +1337,12 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             original.EnsureSuccessStatusCode();
             using var patch = await client.PatchAsJsonAsync(path, new { library = new { readingBooksCount = 18 } });
             patch.EnsureSuccessStatusCode();
+            using var dashboardPatch = await client.PatchAsJsonAsync(path, new { library = new
+            {
+                showRandomBook = false, showGenreMap = true, showAuthorJourney = false,
+                showReadingReview = true, showLibraryConstellation = false
+            } });
+            dashboardPatch.EnsureSuccessStatusCode();
             using var invalid = await client.PatchAsJsonAsync(path, new { library = new { readingBooksCount = 2 } });
             Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
@@ -1320,6 +1352,11 @@ public partial class HttpApplicationTests(Xunit.Abstractions.ITestOutputHelper o
             var library = settings.GetProperty("library");
             Assert.Equal(18, library.GetProperty("readingBooksCount").GetInt32());
             Assert.False(library.GetProperty("showShelves").GetBoolean());
+            Assert.False(library.GetProperty("showRandomBook").GetBoolean());
+            Assert.True(library.GetProperty("showGenreMap").GetBoolean());
+            Assert.False(library.GetProperty("showAuthorJourney").GetBoolean());
+            Assert.True(library.GetProperty("showReadingReview").GetBoolean());
+            Assert.False(library.GetProperty("showLibraryConstellation").GetBoolean());
             Assert.True(settings.GetProperty("other").GetProperty("enabled").GetBoolean());
         }
         finally

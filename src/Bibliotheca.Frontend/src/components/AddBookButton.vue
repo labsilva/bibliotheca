@@ -1,33 +1,42 @@
 <template>
-  <button class="icon" type="button" title="Add" aria-label="Add book" @click="onClick"><font-awesome-icon icon="fa-solid fa-plus" size="2xs" /></button>
+  <button class="add-book" type="button" title="Add book" aria-label="Add book" @click="$emit('click')">
+    <font-awesome-icon icon="fa-solid fa-plus" aria-hidden="true" />
+    <span>Add book</span>
+  </button>
 </template>
 
 <script setup>
-const emit = defineEmits(['click'])
-
-function onClick() {
-  emit('click')
-}
+defineEmits(['click'])
 </script>
 
 <style scoped>
-.icon {
-  display: inline-grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  padding: 0;
-  border: 1px solid #34739d;
+.add-book {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .35rem;
+  min-width: 44px;
+  height: 36px;
+  padding: 0 .55rem;
+  border: 1px solid var(--brand);
   border-radius: 10px;
-  background: #142c42;
-  color: #a6ecff;
-  font-size: 1.25rem;
-  box-shadow: 0 0 12px rgb(47 179 255 / 22%);
-  cursor: pointer;
+  background: #2759ba;
+  color: #f0f5ff;
+  font: inherit;
+  font-size: .875rem;
+  font-weight: 650;
+  white-space: nowrap;
 }
-
-.icon:hover,
-.icon:focus-visible {
-  background: #1d405c;
+.add-book:hover, .add-book:focus-visible { background: #3067cf; }
+@media (max-width: 768px) {
+  .add-book {
+    box-sizing: border-box;
+    height: 44px;
+    padding: 0;
+    border: 4px solid transparent;
+    border-radius: 12px;
+    background-clip: padding-box;
+  }
+  .add-book span { display: none; }
 }
 </style>

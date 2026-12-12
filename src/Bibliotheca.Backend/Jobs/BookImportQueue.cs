@@ -12,7 +12,8 @@ public sealed class BookImportQueue(BibliothecaDbContext database, BookImportSig
     public const int Capacity = 100;
 
     public async Task<IActionResult> SubmitAsync(string owner, string[] isbns, CancellationToken cancellationToken,
-        int? shelfId = null, Guid? batchId = null)
+        int? shelfId = null, Guid? batchId = null, IReadOnlyList<IsbnRetrySource>? retrySources = null,
+        BookReadingStatus? initialReadingStatus = null)
     {
         if (batchId.HasValue)
         {
@@ -23,6 +24,12 @@ public sealed class BookImportQueue(BibliothecaDbContext database, BookImportSig
                 });
             isbns = [normalized];
         }
+
+        if (initialReadingStatus is { } status && !Enum.IsDefined(status))
+            return new BadRequestObjectResult(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest, Detail = "Choose a valid reading status."
+            });
 
         if (isbns.Length is 0 or > Capacity)
             return new BadRequestObjectResult(new ProblemDetails
@@ -39,10 +46,10 @@ public sealed class BookImportQueue(BibliothecaDbContext database, BookImportSig
         if (batchId.HasValue)
         {
             var scans = database.BookImports.AsNoTracking().Where(row => row.Owner == owner && row.BatchId == batchId);
-            if (await scans.AnyAsync(row => row.ShelfId != shelfId, cancellationToken))
+            if (await scans.AnyAsync(row => row.ShelfId != shelfId || row.InitialReadingStatus != initialReadingStatus, cancellationToken))
                 return new ConflictObjectResult(new ProblemDetails
                 {
-                    Status = StatusCodes.Status409Conflict, Detail = "The destination shelf is fixed for this batch."
+                    Status = StatusCodes.Status409Conflict, Detail = "The destination shelf and reading status are fixed for this batch."
                 });
 
             var isbn = isbns[0];
@@ -54,8 +61,23 @@ public sealed class BookImportQueue(BibliothecaDbContext database, BookImportSig
         if (!await HasCapacityAsync(isbns.Length, cancellationToken))
             return QueueFull();
 
-        var import = new BookImport { Owner = owner, Isbns = isbns, Total = isbns.Length, ShelfId = shelfId, BatchId = batchId };
+        var import = new BookImport
+        {
+            Owner = owner, Isbns = isbns, Total = isbns.Length, ShelfId = shelfId, BatchId = batchId,
+            InitialReadingStatus = initialReadingStatus
+        };
         database.BookImports.Add(import);
+        if (retrySources is not null)
+        {
+            foreach (var source in retrySources.Distinct())
+            {
+                database.ImportRetryLinks.Add(new ImportRetryLink
+                {
+                    SourceImportId = source.ImportId, SourcePosition = source.Position,
+                    RetryImportId = import.Id, RetryPosition = Array.IndexOf(isbns, source.Isbn),
+                });
+            }
+        }
         await database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         signal.Notify();
@@ -158,3 +180,5 @@ public sealed record BookImportStatus(Guid Id, string Status, DateTime CreatedAt
 }
 
 public sealed record IsbnImportFailure(int Position, string Isbn, string Reason);
+
+public sealed record IsbnRetrySource(Guid ImportId, int Position, string Isbn);

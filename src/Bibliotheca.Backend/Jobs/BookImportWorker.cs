@@ -87,7 +87,22 @@ public sealed class BookImportWorker(
                 var bookId = await job.StoreAsync(fetched!, cancellationToken);
                 stored = await database.Books.SingleAsync(row => row.BookId == bookId, cancellationToken);
                 if (shelf is not null)
-                    await store.AssignShelfAsync(stored, shelf, cancellationToken);
+                    await store.AssignShelfAsync(stored, shelf, cancellationToken, import.InitialReadingStatus);
+                else if (import.InitialReadingStatus is { } status)
+                {
+                    var userId = await database.Users.Where(user => user.Name == import.Owner)
+                        .Select(user => user.Id).SingleAsync(cancellationToken);
+                    if (!await database.UsersBooks.AnyAsync(
+                        row => row.UserId == userId && row.BookId == stored.BookId, cancellationToken))
+                    {
+                        database.UsersBooks.Add(new UserBook
+                        {
+                            UserId = userId, BookId = stored.BookId, ReadingStatus = status,
+                            ReadingStartedAtUtc = status == BookReadingStatus.Reading ? DateTime.UtcNow : null,
+                            ReadingTimestamp = status == BookReadingStatus.Read ? DateTime.Now : null
+                        });
+                    }
+                }
             }
             else
             {
@@ -95,6 +110,7 @@ public sealed class BookImportWorker(
                 import.ResultBookId = stored.BookId;
             }
 
+            if (edition is null) RecordIsbnAttempt(import, position);
             import.Succeeded++;
             if (import.Succeeded + import.Failed == import.Total)
                 import.CompletedAtUtc = DateTime.UtcNow;
@@ -114,6 +130,7 @@ public sealed class BookImportWorker(
                 return true;
             if (edition is null)
             {
+                RecordIsbnAttempt(import, position);
                 import.IsbnFailurePositions = [.. import.IsbnFailurePositions, position];
                 import.IsbnFailureReasons = [.. import.IsbnFailureReasons, exception is BookImportException
                     ? exception.Message : "Could not import this ISBN."];
@@ -137,5 +154,11 @@ public sealed class BookImportWorker(
         }
 
         return true;
+    }
+    private static void RecordIsbnAttempt(BookImport import, int position)
+    {
+        // Older, partially processed batches have no timestamp for their earlier positions.
+        import.IsbnAttemptedAtUtc = [.. import.IsbnAttemptedAtUtc,
+            .. new DateTime?[position - import.IsbnAttemptedAtUtc.Length], DateTime.UtcNow];
     }
 }

@@ -5,6 +5,7 @@
       <option :value="null">Leave unshelved</option>
       <option v-for="shelf in shelves" :key="shelf.shelveId" :value="shelf.shelveId">{{ shelf.shelve }}</option>
     </select>
+    <ImportReadingStatus v-model="initialReadingStatus" :disabled="batchId !== null" />
     <p v-if="shelfError" role="status">Could not load shelves. <button type="button" @click="loadShelves">Retry</button></p>
     <BarcodeCamera v-if="cameraActive" @ready="startBatch" @decoded="queueBarcode" />
     <p v-if="feedback" role="status">{{ feedback }}</p>
@@ -24,11 +25,13 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import BarcodeCamera from './BarcodeCamera.vue'
+import ImportReadingStatus from './ImportReadingStatus.vue'
 import api from '@/lib/http.js'
 
 defineProps({ progress: Object })
 const emit = defineEmits(['batch-started', 'queued', 'finished'])
 const shelfId = ref(null)
+const initialReadingStatus = ref(null)
 const shelves = ref([])
 const loadingShelves = ref(false)
 const shelfError = ref(false)
@@ -83,6 +86,7 @@ async function queueBarcode(isbn) {
   try {
     const { data } = await api.put('/api/fetch/isbn', {
       isbns: [isbn], shelfId: shelfId.value, batchId: batchId.value,
+      ...(initialReadingStatus.value && { initialReadingStatus: initialReadingStatus.value }),
     })
     if (lifecycle.signal.aborted) return
     queued.value++

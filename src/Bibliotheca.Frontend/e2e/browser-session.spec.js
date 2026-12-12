@@ -36,7 +36,7 @@ for (const rememberMe of [true, false]) {
       }
       await expect(launched).toHaveURL(baseURL + '/library')
       await expect.poll(() => launched.evaluate(key => JSON.parse(sessionStorage.getItem(key))?.profile.sub, sessionKey)).toBe('first')
-      await launched.getByRole('button', { name: 'Menu', exact: true }).click()
+      await launched.getByRole('button', { name: 'Profile', exact: true }).click()
       await launched.getByRole('menuitem', { name: 'Logout' }).click()
       await expect(launched).toHaveURL(baseURL + '/logout-callback')
       expect(await launched.evaluate(key => sessionStorage.getItem(key), sessionKey)).toBeNull()

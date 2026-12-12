@@ -39,8 +39,6 @@ public partial class IsbnFailureTable : Migration
         migrationBuilder.DropTable(
             name: "ImportFailureDismissals");
 
-        migrationBuilder.DropColumn(
-            name: "IsbnAttemptedAtUtc",
-            table: "BookImports");
+        migrationBuilder.Sql("""ALTER TABLE "BookImports" DROP COLUMN "IsbnAttemptedAtUtc";""");
     }
 }

@@ -31,5 +31,5 @@ public sealed class ProtectManualBookCovers : Migration
     }
 
     protected override void Down(MigrationBuilder migrationBuilder) =>
-        migrationBuilder.DropColumn(name: "HasManualCover", table: "Books");
+        migrationBuilder.Sql("""ALTER TABLE "Books" DROP COLUMN "HasManualCover";""");
 }

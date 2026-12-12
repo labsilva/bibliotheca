@@ -38,7 +38,7 @@ services:
      VUE_APP_VITE_OIDC_SCOPE: "openid profile email offline_access"
      VUE_APP_VITE_OIDC_SILENT_REDIRECT_URI: "${WEB_PUBLIC_URL:-https://books.example.org}/oidc-silent-renew"
   playwright:
-    image: ${BIBLIOTHECA_PLAYWRIGHT_IMAGE:-bibliotheca-playwright:1.65.1}
+    image: ${BIBLIOTHECA_PLAYWRIGHT_IMAGE:-bibliotheca-playwright:1.66.0}
     build:
       context: ./docker/playwright
     networks:
@@ -61,7 +61,7 @@ services:
     depends_on:
       - browser-egress
   browser-control:
-    image: ${BIBLIOTHECA_PLAYWRIGHT_IMAGE:-bibliotheca-playwright:1.65.1}
+    image: ${BIBLIOTHECA_PLAYWRIGHT_IMAGE:-bibliotheca-playwright:1.66.0}
     command: [node, control.mjs]
     environment:
       PLAYWRIGHT_NETWORK_DEBUG: ${PLAYWRIGHT_NETWORK_DEBUG:-0}
@@ -79,7 +79,7 @@ services:
       - browser-control
       - browser
   browser-egress:
-    image: ${BIBLIOTHECA_PLAYWRIGHT_IMAGE:-bibliotheca-playwright:1.65.1}
+    image: ${BIBLIOTHECA_PLAYWRIGHT_IMAGE:-bibliotheca-playwright:1.66.0}
     command: [node, egress.mjs]
     environment:
       PLAYWRIGHT_NETWORK_DEBUG: ${PLAYWRIGHT_NETWORK_DEBUG:-0}

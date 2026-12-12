@@ -73,7 +73,7 @@ service owns launch configuration; local API `Channel` and `Headless` options
 do not change this remote Chromium. Existing explicit `ws://` and `wss://`
 endpoints remain supported.
 
-Playwright 1.65.1 is installed when the image is built, matching the backend's
+Playwright 1.66.0 is installed when the image is built, matching the backend's
 Microsoft.Playwright version. Startup requires no npm download. A multi-stage
 build installs the platform-neutral JavaScript package on the build machine and
 gets Node, Chromium and OS dependencies from the target-architecture base image,
@@ -104,7 +104,7 @@ a time. To diagnose startup, use `docker compose logs --tail=50 playwright`.
 For a cross-build from an amd64 workstation:
 
 ```sh
-docker build --platform linux/arm64 -t bibliotheca-playwright:1.65.1 docker/playwright
+docker build --platform linux/arm64 -t bibliotheca-playwright:1.66.0 docker/playwright
 ```
 
 ## Live validation

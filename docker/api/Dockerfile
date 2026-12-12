@@ -1,9 +1,9 @@
-FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101 AS build
 WORKDIR /app/
 COPY . .
 RUN dotnet build src/Bibliotheca.Backend/Bibliotheca.Backend.csproj -c Release -o output
 
-FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.1 AS runtime
 # The local Playwright Node driver needs libatomic, including with a remote browser.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libatomic1 \
